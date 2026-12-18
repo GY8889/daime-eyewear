@@ -1,0 +1,1 @@
+var e=`/daime-eyewear-preview/assets/vision_wasm_internal-566nrFcK.wasm`;export{e as default};
