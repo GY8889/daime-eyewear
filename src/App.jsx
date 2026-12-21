@@ -1,0 +1,615 @@
+import React, {useEffect,useRef,useState,lazy,Suspense} from 'react';
+import {Aperture, Archive, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, Box, Check, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, CloudUpload, Expand, Focus, Glasses, House, Image, Images, LayoutGrid, ListChecks, Menu, Plus, QrCode, RotateCcw, ScanLine, Sparkles, Store, Upload, X} from 'lucide-react';
+import {api, uploadFile, makeId} from './api.js';
+import {defaultProjects,dimensionFields,exampleDrawings,identifyFile,inspection,parts,timeText,viewLabels} from './project.js';
+import {BuildingPanel,CalibrationPanel,PhotoPanel,RenderPanel} from './Panels.jsx';
+import {editReference,pdfPage,referenceFor,ReferenceImage,ReferenceLayers} from './ReferenceLayers.jsx';
+import {enhance} from './photo.js';
+
+const ModelViewer = lazy(() => import('./ModelViewer.jsx'));
+const StoreAdmin = lazy(() => import('./StoreAdmin.jsx'));
+const stages = [
+  {name:'素材', icon:Images, sub:'导入与归类'},
+  {name:'修图', icon:Sparkles, sub:'美化与对齐'},
+  {name:'建模', icon:Box, sub:'主体与补件'},
+  {name:'校验', icon:ListChecks, sub:'尺寸与检查'},
+  {name:'渲染发布', icon:QrCode, sub:'出图与扫码'},
+];
+const materialViews = ['angle','front','side','detail','cad'];
+const threeViews = ['front','angle','side','detail','top'];
+const required = [['front','正面'],['angle','45° 斜视'],['side','侧面']];
+const tabs = ['全部','照片','图纸','3D'];
+const getKind = a => a.kind === 'model' ? '3D' : a.view === 'cad' || ['pdf','archive'].includes(a.kind) ? '图纸' : '照片';
+const inputAccept = '.jpg,.jpeg,.png,.webp,.pdf,.glb,.gltf,.bin,.dwg,.cdr,.step,.stp,.fbx';
+const fitText = { '素材': '素材编辑', '修图': '修图与对齐', '建模': '建模与补件', '校验': '尺寸与测点', '渲染发布': '渲染与发布' };
+
+function Help({close}) {
+  return <div className="modal-backdrop" onClick={close}><section className="dialog" role="dialog" aria-modal="true" aria-label="工作台帮助" onClick={e=>e.stopPropagation()}>
+    <div className="dialog-heading"><h2>工作台帮助</h2><button className="icon-button" aria-label="关闭" onClick={close}><X size={19}/></button></div>
+    <p>从左侧添加同款照片和工程文件。每份素材可单独选择视角和部件，编辑原图时可另存变体。</p>
+    <p>建模完成后，校验页面录入图纸标称、单位、测点和容差。渲染后确认商品版本，前往门店查看 SKU 和任务。</p>
+    <p>本地使用示例门店。店铺公开访问、微信扫码和支付等状态以当前环境为准。</p>
+  </section></div>;
+}
+
+export default function App() {
+  const [top,setTop] = useState(location.hash === '#stores' ? 'store' : 'work');
+  const [stage,setStage] = useState(0);
+  const [projects,setProjects] = useState([...defaultProjects]);
+  const [projectId,setProjectId] = useState('sun');
+  const [selected,setSelected] = useState('sun-cover');
+  const [filter,setFilter] = useState('全部');
+  const [assetMenu,setAssetMenu] = useState(false);
+  const [projectMenu,setProjectMenu] = useState(false);
+  const [mode,setMode] = useState('photo');
+  const [threeView,setThreeView] = useState('angle');
+  const [resetSignal,setReset] = useState(0);
+  const [zoom,setZoom] = useState(100);
+  const [expanded,setExpanded] = useState(false);
+  const [align,setAlign] = useState(false);
+  const [portrait,setPortrait] = useState(null);
+  const [pinMode,setPinMode] = useState(false);
+  const [traceMode,setTraceMode] = useState(false);
+  const [tracePoints,setTracePoints] = useState([]);
+  const [measure,setMeasure] = useState(null);
+  const [measurementPoints,setMeasurementPoints] = useState([]);
+  const [ready,setReady] = useState(null);
+  const [actor,setActor] = useState(null);
+  const [storeId,setStoreId] = useState('main');
+  const [draftState,setDraftState] = useState(false);
+  const [workbenchAccess,setWorkbenchAccess] = useState('checking');
+  const [accessAttempt,setAccessAttempt] = useState(0);
+  const returnToWorkbench = useRef(false);
+  const [saved,setSaved] = useState('');
+  const [saveStatus,setSaveStatus] = useState('');
+  const [busy,setBusy] = useState(false);
+  const [leavingHome,setLeavingHome] = useState(false);
+  const [toast,setToast] = useState('');
+  const [help,setHelp] = useState(false);
+  const [pdf,setPdf] = useState(null);
+  const [stepAvailable,setStepAvailable] = useState(false);
+  const [newName,setNewName] = useState('');
+  const [showNew,setShowNew] = useState(false);
+  const [compare,setCompare] = useState(55);
+  const [showCompare,setShowCompare] = useState(false);
+  const [photoPreview,setPhotoPreview] = useState(null);
+  const [pan,setPan] = useState({x:0,y:0});
+  const drag = useRef(null);
+  const [fileDrag,setFileDrag] = useState(false);
+  const input = useRef(null);
+  const replace = useRef(null);
+  const cropInput = useRef(null);
+  const viewer = useRef(null);
+  const restore = useRef(false);
+  const autoSaveTimer = useRef(null);
+  const pendingSave = useRef(Promise.resolve());
+
+  useEffect(() => {
+    const syncTab = () => setTop(location.hash === '#stores' ? 'store' : 'work');
+    addEventListener('hashchange',syncTab);
+    return () => removeEventListener('hashchange',syncTab);
+  },[]);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(''),4800);
+    return () => clearTimeout(timer);
+  },[toast]);
+  useEffect(() => {
+    if (top !== 'work') return;
+    let stop = false;
+    async function initialize() {
+      try {
+        const { actor: current } = await api('/manage/context');
+        if (stop) return;
+        if (!current || !['admin','staff'].includes(current.role)) {
+          setActor(current);
+          setProjects([...defaultProjects]);
+          selectProject(defaultProjects[0]);
+          setReady(null);
+          setSaved('');
+          setWorkbenchAccess(current ? 'forbidden' : 'signed-out');
+          return;
+        }
+        const scope = current.storeId;
+        const work = await api('/manage/workspace?storeId='+encodeURIComponent(scope));
+        if (stop) return;
+        const restored = Array.isArray(work.draft?.projects) && work.draft.projects.length ? work.draft.projects : [...defaultProjects];
+        const active = restored.find(p => p.id === work.draft?.active) || restored[0];
+        restore.current = true;
+        setActor(current);
+        setStoreId(scope);
+        setProjects(restored);
+        if (actor?.id !== current.id) {
+          selectProject(active);
+          setReady(null);
+        } else {
+          setProjectId(active.id);
+          setSelected(active.assets.find(a=>a.main)?.id || active.assets[0]?.id || '');
+        }
+        setSaved(work.savedAt || '');
+        setSaveStatus('');
+        setWorkbenchAccess('ready');
+        setDraftState(true);
+        api('/manage/converters').then(value=>{if(!stop)setStepAvailable(value.step===true);}).catch(()=>{});
+      } catch(error) {
+        if (!stop) {
+          setWorkbenchAccess('error');
+          setSaveStatus(error.message);
+        }
+      }
+    }
+    initialize();
+    return () => {
+      stop = true;
+      setDraftState(false);
+      setWorkbenchAccess('checking');
+      setStepAvailable(false);
+      setShowNew(false);
+      setHelp(false);
+      setToast('');
+    };
+  },[top,accessAttempt]);
+  useEffect(() => {
+    if (!draftState || leavingHome) return;
+    if (restore.current) {restore.current=false;return;}
+    autoSaveTimer.current = setTimeout(() => saveDraft(false),750);
+    return () => clearTimeout(autoSaveTimer.current);
+  },[projects,projectId,draftState,storeId,leavingHome]);
+  useEffect(() => {
+    if (!draftState) return;
+    let active = true;
+    fetch('/samples/manifest.json').then(r=>r.ok ? r.json() : null).then(manifest=>{
+      if (active && manifest) mergeManifest(manifest);
+    }).catch(()=>{});
+    return ()=>{active=false;};
+  },[draftState]);
+
+  const project = projects.find(p=>p.id===projectId) || projects[0];
+  const asset = project.assets.find(a=>a.id===selected);
+  const cover = project.assets.find(a=>a.main) || project.assets.find(a=>a.kind==='image'&&a.view==='angle');
+  const imageList = project.assets.filter(a=>a.kind==='image');
+  const displayedImage = asset?.kind === 'image' ? asset : cover;
+  const referenceSource = asset?.kind==='archive' ? null : asset?.kind==='pdf' ? asset : displayedImage;
+  const photo = stage===1 && referenceSource?.kind==='image' ? project.photoEdits?.[referenceSource.id] : null;
+  const shownPhoto = photo && ((photoPreview?.id===referenceSource.id && photoPreview.at===photo.at && photoPreview.url) || photo.preview);
+  const reference = referenceFor(project,referenceSource);
+  const referenceLayers = align ? reference.layers.map((layer,index)=>({
+    ...layer,index, asset:project.assets.find(a=>a.id===layer.assetId),
+  })).filter(layer=>layer.asset && !layer.hidden) : [];
+  const splitReferences = reference.layout==='side' && referenceLayers.length>0;
+  const usePortrait = stage===4 && !!portrait;
+  const results = inspection(project);
+  const okCount = results.filter(r=>r.ok).length;
+  const activePicture = asset?.kind === 'pdf' ? pdf?.url : displayedImage?.url;
+  const missing = required.filter(([key])=>!project.assets.some(a=>a.view===key || (key==='side'&&['left','right'].includes(a.view))));
+  const sceneParams = project.modelKind==='photo' ? project.parameters : null;
+
+  useEffect(()=>{
+    if (!photo?.params || shownPhoto) return;
+    let current = true;
+    enhance(referenceSource.url,photo.params,1350).then(canvas=>{
+      if (current) setPhotoPreview({id:referenceSource.id,at:photo.at,url:canvas.toDataURL('image/webp',.84)});
+    }).catch(error=>{if(current)setToast(error.message);});
+    return ()=>{current=false;};
+  },[referenceSource?.id,referenceSource?.url,photo,shownPhoto]);
+
+  useEffect(()=>{
+    setPdf(null);
+    if (!asset || asset.kind!=='pdf') return;
+    let live = true;
+    pdfPage(asset.url,asset.page || 1).then(data=>{if(live)setPdf(data);}).catch(error=>{if(live)setToast('PDF 预览失败：'+error.message);});
+    return ()=>{live=false;};
+  },[asset?.id,asset?.page,asset?.url]);
+
+  function mergeManifest(manifest) {
+    const entries = manifest.models || {};
+    setProjects(current => current.map(p => {
+      if (p.sampleReady || (p.id!=='black' && p.model!=='/samples/'+p.id+'.glb')) return p;
+      const found = entries[p.id];
+      if (!found) return p;
+      if (p.id==='black') {
+        const outline = found.alignment?.front?.lensRightOuter || [];
+        const xs = outline.map(([x])=>x), ys = outline.map(([,y])=>y);
+        const contour = outline.length ? outline.map(([x,y])=>[
+          (x-Math.min(...xs))/(Math.max(...xs)-Math.min(...xs)),
+          1-(y-Math.min(...ys))/(Math.max(...ys)-Math.min(...ys)),
+        ]) : undefined;
+        return {...p,sampleReady:true,referenceContour:contour,referenceAlignment:found.alignment,drawingSource:p.drawingSource||found.sourceAttachment};
+      }
+      const annotate = found.files?.annotated && !p.assets.some(a=>a.id===p.id+'-annotated') ?
+        [{id:p.id+'-annotated',name:'产品标注图.jpg',url:found.files.annotated,view:'cad',kind:'image'}] : [];
+      const measured = {...found.measurements,width:found.measurements?.frame,...p.measured};
+      const pointNotes = Object.fromEntries(dimensionFields.filter(([k])=>measured[k]!=null).map(([k])=>[k,found.measurementStatus?.[k==='width'?'frame':k] || '归档测点']));
+      return {...p,sampleReady:true,assets:[...p.assets,...annotate],unit:p.unit || (found.scaleConfirmed?'mm':''),
+        modelPreview:found.files.mobileGlb || null,
+        modelMap:p.modelMap || {scaleMmPerUnit:found.millimetresPerUnit,rotationDegrees:[-(found.removeRootEulerXDeg || 0),0,0],meshNodes:found.meshNodes,confirmedUnit:found.scaleConfirmed?'mm':null,tryOnOverlay:found.files.tryon},
+        nominal:{...p.nominal,...found.specificationMm},measured,pointNotes:{...pointNotes,...p.pointNotes},
+        conflicts:{...(p.id==='sun'?{dbl:true}:{}),...p.conflicts},
+        drawingSource:p.drawingSource || found.origin?.annotated};
+    }));
+  }
+
+  function tab(next) {
+    location.hash = next === 'store' ? 'stores' : 'workbench';
+    setTop(next);
+  }
+  function update(patch) {
+    const id = project.id;
+    setProjects(items=>items.map(p=>p.id===id ? {...p,...(typeof patch==='function' ? patch(p) : patch)} : p));
+  }
+  function selectProject(p) {
+    setProjectId(p.id);
+    setSelected(p.assets.find(a=>a.main)?.id || p.assets[0]?.id || '');
+    setStage(0);
+    setPortrait(null);
+    setMode('photo');
+    setProjectMenu(false);
+    setAlign(false);
+    setPinMode(false);
+    setTraceMode(false);
+    setMeasure(null);
+    setZoom(100);
+    setPan({x:0,y:0});
+  }
+  function addProject(event) {
+    event.preventDefault();
+    const name = newName.trim();
+    if (!name) return;
+    const id = makeId();
+    const p = {id,name,sku:'DM-'+id.slice(0,6).toUpperCase(),category:'板材',color:'',assets:[],modelKind:'photo',status:'draft',background:'#e8ecdf',nominal:{}};
+    setProjects(items=>[...items,p]);
+    selectProject(p);
+    setNewName('');
+    setShowNew(false);
+  }
+  function addExample(example) {
+    if (!projects.some(p=>p.id===example.id)) setProjects(items=>[...items,example]);
+    selectProject(projects.find(p=>p.id===example.id)||example);
+    setStage(3);
+  }
+  function openStep(next) {
+    setStage(next);
+    setAlign(false);
+    setTraceMode(false);
+    setMeasure(null);
+    setPinMode(false);
+    setShowCompare(false);
+    if (next===4) setPortrait(null);
+    if (next===0 || next===1) setMode('photo');
+    else if (project.model || project.parameters) setMode('3d');
+  }
+  function selectAsset(a) {
+    setSelected(a.id);
+    setZoom(100);
+    setPan({x:0,y:0});
+    setPinMode(false);
+    setShowCompare(false);
+    if (a.kind==='model' && a.part) {
+      setMode('3d');
+      setToast('局部模型可在「建模 → 节点与配件」预览和更换');
+    } else if (a.kind==='model') {
+      if (project.model!==a.url) update({model:a.url,modelKind:'import',parameters:null,measured:{},pointNotes:{},modelMap:null,modelPreview:null,unit:''});
+      setMode('3d');
+    } else setMode('photo');
+  }
+  function patchAsset(patch) {
+    update(p=>({assets:p.assets.map(a=>a.id===selected ? {...a,...patch} : a)}));
+  }
+  function saveDraft(show=true) {
+    if (!actor) {
+      if (show) setToast('请先在多级门店登录后保存草稿');
+      return Promise.resolve(false);
+    }
+    const payload = {storeId,draft:{projects,active:projectId}};
+    const request = pendingSave.current.then(async () => {
+      setSaveStatus('保存中…');
+      try {
+        const data = await api('/manage/workspace','PUT',payload);
+        setSaved(data.savedAt || new Date().toISOString());
+        setSaveStatus('');
+        if (show) setToast('草稿已保存');
+        return true;
+      } catch(error) {
+        setSaveStatus(error.message);
+        if (show) setToast(error.message);
+        return false;
+      }
+    });
+    pendingSave.current = request;
+    return request;
+  }
+  async function returnHome() {
+    if (leavingHome || busy) return;
+    setLeavingHome(true);
+    clearTimeout(autoSaveTimer.current);
+    if (top==='work' && draftState && workbenchAccess==='ready') {
+      const success = await saveDraft(false);
+      if (!success) {
+        setLeavingHome(false);
+        setToast('草稿保存失败，请重试后返回首页');
+        return;
+      }
+    }
+    location.assign('/');
+  }
+  async function importFiles(items,replacementId=null) {
+    if (!items.length || busy) return;
+    setBusy(true);
+    const errors = [];
+    const added = [];
+    const batch = [...items];
+    try {
+      for (const raw of batch) {
+        const type = identifyFile(raw);
+        if (type.ext==='bin' && batch.some(file=>identifyFile(file).ext==='gltf')) continue;
+        if (type.kind==='unsupported') { errors.push(raw.name+' 暂不支持'); continue; }
+        try {
+          if (raw.size > 80*1024*1024) throw new Error('文件超过 80 MB');
+          const file = type.ext === 'gltf' ? await (await import('./geometry.js')).bundleGltf(raw,batch) : raw;
+          const upload = await uploadFile(file);
+          const old = replacementId && project.assets.find(a=>a.id===replacementId);
+          const inferred = /正面|front/i.test(file.name) ? 'front' : /侧面|side|左侧|右侧/i.test(file.name) ? 'side' : /45|斜视|angle/i.test(file.name) ? 'angle' : /cad|图纸/i.test(file.name) ? 'cad' : 'detail';
+          const view = type.kind==='model' ? 'model' : type.kind==='archive' ? 'source' : type.kind==='pdf' ? 'cad' : inferred;
+          const next = {id:makeId(),name:upload.name || file.name,url:upload.url,size:upload.size || file.size,kind:type.kind,view:old?.view || view,part:old?.part || '',color:old?.color || project.color,main:!!old?.main,prior:old?.url || null};
+          if(type.ext==='gltf') { next.bundled = true; next.prior = (await uploadFile(raw)).url; }
+          added.push(next);
+        } catch (error) { errors.push(raw.name+' '+error.message); }
+        if (replacementId) break;
+      }
+      if (added.length) {
+        const hasMain = project.assets.some(a=>a.main);
+        const firstImage = added.find(a=>a.kind==='image');
+        if (!hasMain && firstImage) firstImage.main = true;
+        update(p=>{
+          const assets = replacementId ? p.assets.map(a=>a.id===replacementId ? {...added[0],id:replacementId} : a) : [...p.assets,...added];
+          const edits = {...p.photoEdits};
+          if (replacementId) delete edits[replacementId];
+          const model = added.find(a=>a.kind==='model');
+          return model ? {assets,photoEdits:edits,model:model.url,modelKind:'import',parameters:null,measured:{},pointNotes:{},modelMap:null,modelPreview:null,unit:''} : {assets,photoEdits:edits};
+        });
+        setSelected(replacementId || added[0].id);
+        setMode(added[0].kind==='model' ? '3d' : 'photo');
+        setFilter('全部');
+      }
+      setToast(errors.length ? errors.join(' · ') : (added.length+' 个文件已保存'));
+    } finally {setBusy(false);}
+  }
+  async function convertStep() {
+    if (busy || !asset || !/\.st(?:e)?p$/i.test(asset.name)) return;
+    setBusy(true);
+    try {
+      const output = await api('/manage/step-preview','POST',{storeId,assetId:asset.url.split('/').pop()});
+      const preview = {...output,id:makeId(),kind:'model',view:'model',prior:asset.url,sourceUnit:'m'};
+      update(p=>({assets:[...p.assets,preview],model:output.url,modelKind:'import',parameters:null,measured:{},pointNotes:{},unit:'m',
+        modelMap:{scaleMmPerUnit:1000,confirmedUnit:'m'},modelPreview:null}));
+      setSelected(preview.id);
+      setMode('3d');
+      setToast('STEP 已转换为独立 GLB 预览，工程源文件已保留。');
+    } catch(error) {setToast(error.message);}
+    finally {setBusy(false);}
+  }
+  function setMain() {
+    update(p=>({assets:p.assets.map(a=>({...a,main:a.id===selected}))}));
+    setToast('已设为主图');
+  }
+  function shiftAsset(dir) {
+    const assets = [...project.assets];
+    const i = assets.findIndex(a=>a.id===selected);
+    if (i+dir < 0 || i+dir >= assets.length) return;
+    [assets[i],assets[i+dir]]=[assets[i+dir],assets[i]];
+    update({assets});
+  }
+  function moveAsset() {
+    const target = projects.find(p=>p.id===cropInput.current?.value);
+    if (!asset || !target || target.id===project.id) return;
+    setProjects(items=>items.map(p => p.id===target.id ? {...p,assets:[...p.assets,{...asset,main:false}]} : p.id===project.id ? {...p,assets:p.assets.filter(a=>a.id!==asset.id)} : p));
+    setSelected(cover?.id===asset.id ? '' : cover?.id);
+    setToast('素材已移动到 '+target.name);
+  }
+  function canvasClick(e) {
+    const rect = e.currentTarget.querySelector('.photo-surface')?.getBoundingClientRect() || e.currentTarget.getBoundingClientRect();
+    if (traceMode || pinMode) {
+      if (e.clientX<rect.left || e.clientX>rect.right || e.clientY<rect.top || e.clientY>rect.bottom) return;
+      const x = Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width));
+      const y = Math.max(0,Math.min(1,(e.clientY-rect.top)/rect.height));
+      if (traceMode) setTracePoints(points=>[...points,[x,1-y]]);
+      else if (referenceSource) update(p=>editReference(p,referenceSource,before=>({...before,pins:[...before.pins,[x,y]]})));
+    }
+    if (measure && mode === '3d') {
+      const point = viewer.current?.pointAt(e.clientX,e.clientY);
+      if (!point) {setToast('请在模型表面取点');return;}
+      const next = [...measurementPoints,point];
+      setMeasurementPoints(next);
+      if (next.length<2)return;
+      const value = viewer.current.measurePoints(next[0],next[1],measure.axis);
+      const factor = (project.modelMap?.scaleMmPerUnit || project.modelMap?.mmPerUnit || project.modelKind==='photo') ? 1 : ({mm:1,cm:10,m:1000}[project.unit] || 1);
+      update(p=>({measured:{...p.measured,[measure.key]:+(value*factor).toFixed(2)},pointNotes:{...p.pointNotes,[measure.key]:next.map(q=>q.map(n=>n.toFixed(3)).join(', ')).join(' → ')}}));
+      setToast('两点测量已保存');
+      setMeasure(null);
+    }
+  }
+
+  const setPhotoMode = () => {setMode('photo');if(asset?.kind==='model')setSelected(cover?.id || '');};
+  const photoSurfaceStyle = {transform:'translate('+pan.x+'px,'+pan.y+'px) scale('+zoom/100+')'};
+  const popupTitle = project.name + ' / ' + (asset ? viewLabels[asset.view] || asset.view : '主图');
+  const showStagePhoto = displayedImage && (asset?.kind!=='archive');
+  const assets = project.assets.filter(a=>filter==='全部'||getKind(a)===filter);
+
+  const canvas = <div className={'work-canvas '+(mode==='3d'&&!usePortrait?'canvas-three':'')+(traceMode||pinMode||measure?' canvas-picking':'')+(referenceLayers.length&&!splitReferences?' canvas-layered':'')} onClick={canvasClick} onPointerDown={e=>{
+    if(mode==='photo'&&showCompare&&zoom>100&&!pinMode&&!traceMode){e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX-pan.x,y:e.clientY-pan.y};}
+  }} onPointerMove={e=>{if(drag.current)setPan({x:e.clientX-drag.current.x,y:e.clientY-drag.current.y});}} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
+    <div className="canvas-corner-label"><span className="green-dot"/>{usePortrait?'模特试戴预览':mode==='3d'?'3D 场景':align&&referenceLayers.length?(splitReferences?'分图对照':referenceLayers.length+' 层参考素材'):asset?.kind==='pdf'?'PDF 工程图':asset?.view==='cad'?'工程图纸':traceMode?'按顺序点选镜片开口':'素材预览'}</div>
+    {mode==='3d' && <div className={usePortrait?'portrait-model-source':'studio-model-source'}><Suspense fallback={<span className="canvas-empty">正在准备 3D…</span>}><ModelViewer key={project.id} ref={viewer} src={project.model} poster={cover?.url} background={project.background} view={threeView} resetSignal={resetSignal} parameters={sceneParams} appearance={project.appearance} replacement={project.replacement} modelMap={project.modelMap} onReady={setReady}/></Suspense></div>}
+    {usePortrait ? <img className="studio-portrait" src={portrait} alt="选定模特的试戴渲染"/> : mode==='3d' ? null
+      : asset?.kind==='archive' ? <div className="canvas-empty"><Archive size={38}/><strong>工程原文件已归档</strong><span>{stepAvailable&&/\.st(?:e)?p$/i.test(asset.name)?'可生成 STEP 的 GLB 预览。':'补交 PNG、PDF 或 GLB 后可在工作台查看。'}</span><div className="small-action-row"><a className="button" href={asset.url} download={asset.name}><ArrowDownToLine size={15}/>下载原件</a>{stepAvailable&&/\.st(?:e)?p$/i.test(asset.name)&&<button className="button button-primary" disabled={busy} onClick={e=>{e.stopPropagation();convertStep();}}><Box size={15}/>{busy?'转换中…':'转换预览'}</button>}</div></div>
+      : showStagePhoto || asset?.kind==='pdf' ? <div className={'photo-surface '+(displayedImage?.id==='sun-cover'&&stage===0&&!align?'art-hero':'')+(asset?.view==='cad'?' drawing-photo':'')} style={photoSurfaceStyle}>
+        {activePicture ? <img className="canvas-base" style={{zIndex:reference.layers.length+1}} src={displayedImage?.id==='sun-cover'&&stage===0&&!align?'/samples/sun-hero.webp':activePicture} onError={e=>{if(activePicture && e.currentTarget.getAttribute('src')!==activePicture)e.currentTarget.src=activePicture;}} alt={popupTitle}/> : <span>PDF 预览加载中…</span>}
+        {shownPhoto && !align && <img className="comparison-preview" style={{zIndex:reference.layers.length+2,clipPath:showCompare?'inset(0 0 0 '+compare+'%)':undefined}} src={shownPhoto} alt="修图预览"/>}
+        {shownPhoto && showCompare && !align && <span className="comparison-line" style={{zIndex:reference.layers.length+3,left:compare+'%'}}/>}
+        {!splitReferences && referenceLayers.map(layer=><ReferenceImage key={layer.id} asset={layer.asset} className="aligned-preview" style={{
+          opacity:layer.alpha,mixBlendMode:layer.blend,zIndex:layer.behind?layer.index:reference.layers.length+layer.index+2,
+          transform:'translate('+layer.x+'px,'+layer.y+'px) rotate('+layer.rotation+'deg) scale('+layer.scale+')',
+        }}/>)}
+        {(pinMode || align) && reference.pins.map(([x,y],i)=><span className="point-pin" key={i} style={{left:(x*100)+'%',top:(y*100)+'%',zIndex:reference.layers.length*2+6}}>{i+1}</span>)}
+        {traceMode && tracePoints.map(([x,y],i)=><span className="point-pin" key={i} style={{left:(x*100)+'%',top:((1-y)*100)+'%'}}>{i+1}</span>)}
+      </div> : <div className="canvas-empty"><Glasses size={42}/><strong>添加同款商品素材</strong><button className="button" onClick={()=>input.current.click()}><Upload size={15}/>上传文件</button></div>}
+    {measure && <div className="canvas-note">{measure.title} · 请选择第 {measurementPoints.length+1} 个测点</div>}
+    {!usePortrait && <div className="canvas-tools" onClick={e=>e.stopPropagation()}>
+      {mode==='photo' && <><button disabled={zoom<=50} aria-label="缩小" onClick={()=>setZoom(n=>Math.max(50,n-25))}>−</button><button className="zoom-value" onClick={()=>{setZoom(100);setPan({x:0,y:0});}}>{zoom}%</button><button disabled={zoom>=225} aria-label="放大" onClick={()=>setZoom(n=>Math.min(225,n+25))}>+</button></>}
+      <button title="复位视角" aria-label="复位视角" onClick={()=>{setZoom(100);setPan({x:0,y:0});setReset(n=>n+1);}}><RotateCcw size={15}/></button>
+      <button title="放大查看" aria-label="放大查看" onClick={()=>setExpanded(n=>!n)}>{expanded?<X size={17}/>:<Expand size={16}/>}</button>
+    </div>}
+  </div>;
+
+  return <div className="app-shell">
+    <header className="shell-header">
+      <a href="#workbench" className="brand" onClick={()=>tab('work')}><span className="brand-mark"><Glasses size={24} strokeWidth={2.2}/></span><span><strong>戴么眼镜</strong><small>DAIME STUDIO</small></span></a>
+      <nav className="main-nav" aria-label="主导航">
+        <button className={top==='work'?'active':''} disabled={leavingHome} onClick={()=>tab('work')}><Aperture size={18}/>照片建模试戴</button>
+        <button className={top==='store'?'active':''} disabled={leavingHome} onClick={()=>tab('store')}><Store size={17}/>多级门店</button>
+      </nav>
+      <div className="shell-actions">
+        <button className="button shell-home" aria-label="返回首页" disabled={leavingHome || busy} onClick={returnHome}>
+          <House size={16} aria-hidden="true"/>
+          <span className="home-label-full">{leavingHome?'正在保存…':'返回首页'}</span>
+          <span className="home-label-compact" aria-hidden="true">{leavingHome?'保存中':'首页'}</span>
+        </button>
+        <button className="help icon-button" title="工作台帮助" aria-label="工作台帮助" onClick={()=>setHelp(true)}><CircleHelp size={21}/></button>
+        <button className="shell-user" title="门店与角色" disabled={leavingHome} onClick={()=>tab('store')}><span>{actor?.label?.slice(0,1)||'戴'}</span><strong>{actor?.label||'运营工作台'}</strong><ChevronDown size={13}/></button>
+      </div>
+    </header>
+    {top==='store' ? <Suspense fallback={<p className="app-loading">正在打开门店管理…</p>}>
+      <StoreAdmin onLogin={current=>{
+        if (!returnToWorkbench.current) return;
+        returnToWorkbench.current = false;
+        if (['admin','staff'].includes(current?.role)) tab('work');
+      }}/>
+    </Suspense> : workbenchAccess !== 'ready' ? <main className="workspace" inert={leavingHome}>
+      <section className="workspace-access">
+        <h1>产品工作台</h1>
+        {workbenchAccess==='checking' && <p role="status">正在确认门店账号…</p>}
+        {workbenchAccess==='signed-out' && <p>使用门店账号登录后，即可录入款式、出图和发布商品。</p>}
+        {workbenchAccess==='forbidden' && <p>请切换到有工作台权限的门店账号。</p>}
+        {workbenchAccess==='error' && <p role="alert">工作台暂时无法载入。{saveStatus}</p>}
+        <div>
+          {['signed-out','forbidden'].includes(workbenchAccess) && <button className="button button-primary" onClick={()=>{
+            returnToWorkbench.current = true;
+            tab('store');
+          }}>{workbenchAccess==='signed-out'?'登录门店账号':'切换门店账号'}</button>}
+          {workbenchAccess==='error' && <button className="button button-primary" onClick={()=>{
+            setWorkbenchAccess('checking');
+            setAccessAttempt(n=>n+1);
+          }}>重新加载</button>}
+          <a className="button" href="/shop/main">进入顾客店铺</a>
+        </div>
+      </section>
+    </main> : <main className="workspace" inert={leavingHome}>
+      <div className="work-heading">
+        <div><div className="breadcrumbs"><span>产品工作台</span><ChevronRight size={13}/><span>{project.sku}</span></div>
+          <div className="title-row"><h1>{project.name}</h1><span className={'status-pill '+(project.release?'done':'')}>{project.release?<Check size={13}/>:<span/>}{project.release?'已发布':'编辑中'}</span></div>
+          <p>{project.color || '待录入颜色'}<span>·</span>{project.category || '待归类'}<span>·</span>款号 {project.sku}</p></div>
+        <div className="heading-actions">
+          <div className="project-switch"><button className="button" onClick={()=>setProjectMenu(n=>!n)}><LayoutGrid size={16}/>切换款式<ChevronDown size={13}/></button>
+            {projectMenu && <div className="popover"><strong>工作台款式</strong>{projects.map(p=><button key={p.id} className={p.id===project.id?'selected':''} onClick={()=>selectProject(p)}>{p.name}<small>{p.sku}</small></button>)}<strong>独立图纸演示</strong>{exampleDrawings.map(e=><button key={e.id} onClick={()=>addExample(e)}>{e.name}</button>)}<button onClick={()=>{setProjectMenu(false);setShowNew(true);}}><Plus size={15}/>新建款式</button></div>}
+          </div>
+          <button className="button button-primary" onClick={()=>openStep(4)}><QrCode size={17}/>渲染发布</button>
+        </div>
+      </div>
+      <nav className="step-nav" aria-label="工作台步骤">
+        {stages.map(({name,icon:Icon,sub},i)=><button type="button" key={name} className={stage===i?'active':''} onClick={()=>openStep(i)}>
+          <span className="step-icon"><Icon size={18} strokeWidth={1.8}/></span><span className="step-caption"><strong>{name}</strong><small>{sub}</small></span>{i!==4&&<ChevronRight className="step-chevron" size={15}/>}
+        </button>)}
+      </nav>
+      <div className="studio-columns">
+        <section className="studio-card materials">
+          <header className="panel-header"><span className="panel-icon"><Images size={18}/></span><div><h2>素材库</h2><p>{project.assets.length} 项素材</p></div><button className="icon-button materials-more" title="素材操作" aria-label="素材操作" onClick={()=>setAssetMenu(n=>!n)}><Menu size={18}/></button></header>
+          {assetMenu && <div className="asset-menu"><button onClick={()=>{setAssetMenu(false);setShowNew(true);}}><Plus size={15}/>新建款式</button><button onClick={()=>{setAssetMenu(false);input.current.click();}}><Upload size={15}/>上传文件</button></div>}
+          <div className="asset-tabs">{tabs.map(t=><button key={t} className={t===filter?'active':''} onClick={()=>setFilter(t)}>{t}</button>)}</div>
+          <div className="asset-list">
+            {assets.map(a=><button className={'asset-row '+(a.id===selected?'active':'')} key={a.id} onClick={()=>selectAsset(a)}>
+              <div className="asset-thumb">{a.kind==='image'?<img src={a.url} alt=""/>:a.kind==='model'?<Box size={22}/>:<Archive size={20}/>}</div>
+              <span className="asset-caption"><strong>{a.kind==='model'?'产品 3D 模型':(viewLabels[a.view] || a.name)}</strong><small>{a.part?parts[a.part]+' · ':''}{a.name.split('.').pop().toUpperCase()}{a.kind==='archive'?(stepAvailable&&/\.st(?:e)?p$/i.test(a.name)?' · 可转换':' · 待补交预览'):a.kind==='pdf'?' · 可预览':''}</small></span>
+              {a.main?<span className="main-asset">主图</span>:a.id===selected?<Check size={15} className="asset-check"/>:null}
+            </button>)}
+            {!assets.length && <p className="muted inbox-empty">这里暂无素材。</p>}
+          </div>
+          <div className={'upload-zone '+(fileDrag?'dragging':'')} role="button" tabIndex={0} onClick={()=>input.current.click()} onKeyDown={e=>{if(e.key==='Enter')input.current.click();}} onDragOver={e=>{e.preventDefault();setFileDrag(true);}} onDragLeave={()=>setFileDrag(false)} onDrop={e=>{e.preventDefault();setFileDrag(false);importFiles(e.dataTransfer.files);}}>
+            <CloudUpload size={24}/><strong>{busy?'正在导入文件…':'上传或拖放素材'}</strong><small>JPG、PNG、PDF、GLB 等</small>
+          </div>
+          <input hidden type="file" multiple ref={input} accept={inputAccept} onChange={e=>{importFiles(e.target.files);e.target.value='';}}/>
+          <input hidden type="file" ref={replace} accept={inputAccept} onChange={e=>{importFiles(e.target.files,selected);e.target.value='';}}/>
+        </section>
+
+        <section className="studio-card central">
+          <header className="panel-header canvas-header"><span className="panel-icon"><Focus size={18}/></span><div><h2>主画布</h2><p>{mode==='3d'?'模型与视角':'商品素材'}</p></div>
+            {!usePortrait && <div className="view-toggle"><button className={mode==='photo'?'active':''} onClick={setPhotoMode}><Image size={15}/>照片</button><button className={mode==='3d'?'active':''} onClick={()=>setMode('3d')}><Box size={15}/>3D 模型</button></div>}
+          </header>
+          {expanded ? <div className="modal-backdrop" onClick={()=>setExpanded(false)}><section className="dialog expanded" onClick={e=>e.stopPropagation()}>{canvas}</section></div> : canvas}
+          {showCompare && shownPhoto && !align && <div className="compare-slider"><small>原图</small><input type="range" min="0" max="100" value={compare} onChange={e=>setCompare(+e.target.value)} aria-label="原图与修图对比比例"/><small>处理结果</small></div>}
+          {splitReferences && <div className="reference-strip" aria-label="分图对照">
+            {referenceLayers.map(layer=><figure key={layer.id}><ReferenceImage asset={layer.asset}/><figcaption>{layer.asset.name}</figcaption></figure>)}
+          </div>}
+          {!usePortrait && <div className="canvas-strip">
+            {(mode==='3d'?threeViews:materialViews).map(v=>{
+              const item = v==='angle'?cover:imageList.find(a=>a.view===v);
+              return <button key={v} className={(mode==='3d'?v===threeView:item?.id===displayedImage?.id&&!!item)?'active':''} disabled={mode==='photo'&&!item} onClick={()=>mode==='3d'?setThreeView(v):selectAsset(item)}>
+                {item?<img src={item.url} alt=""/>:<span className="strip-fallback">{v==='top'?<ScanLine size={20}/>:<Image size={19}/>}</span>}
+                <small>{v==='angle'?'45°':viewLabels[v]}</small>
+              </button>;
+            })}
+            <button className="strip-expand" onClick={()=>setExpanded(true)} title="放大查看" aria-label="放大查看图片"><Expand size={19}/></button>
+          </div>}
+        </section>
+
+        <aside className="studio-card inspector">
+          <header className="panel-header"><span className="panel-icon">{React.createElement(stages[stage].icon,{size:19})}</span><div><h2>{fitText[stages[stage].name]}</h2><p>{stages[stage].sub}</p></div></header>
+          <div className="inspector-body">
+            {stage===0 && <>
+              {asset ? <>
+                <div className="section-title">当前素材</div>
+                <div className="asset-file"><Image size={18}/><span>{asset.name}<small>{asset.size?(asset.size/1024).toFixed(0)+' KB':asset.kind==='archive'?'工程归档':'源文件'}{asset.bundled?' · 依赖已合并':''}</small></span></div>
+                <div className="form-grid">
+                  <label>所属款式<input value={project.name} onChange={e=>update({name:e.target.value})}/></label>
+                  <label>颜色<input value={asset.color || project.color} onChange={e=>patchAsset({color:e.target.value})}/></label>
+                  <label>视角<select value={asset.view} onChange={e=>patchAsset({view:e.target.value})}>{Object.entries(viewLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+                  <label>归属部件<select value={asset.part||''} onChange={e=>patchAsset({part:e.target.value})}><option value="">整副眼镜</option>{Object.entries(parts).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+                  {asset.kind==='pdf' && <label>页码<input type="number" min="1" max={pdf?.pages || 1} value={asset.page || 1} onChange={e=>patchAsset({page:+e.target.value})}/></label>}
+                  {['archive','model','pdf'].includes(asset.kind) && <label>资料版次<input placeholder="例如 A01" value={asset.revision||''} onChange={e=>patchAsset({revision:e.target.value})}/></label>}
+                  {asset.kind==='archive' && <label>来源单位<select value={asset.sourceUnit||''} onChange={e=>patchAsset({sourceUnit:e.target.value})}><option value="">待确认</option><option value="mm">毫米</option><option value="cm">厘米</option><option value="m">米</option></select></label>}
+                </div>
+                <div className="small-action-row"><button className="button light" onClick={()=>replace.current.click()}><RotateCcw size={14}/>替换</button>{asset.kind==='image'&&<button className="button light" onClick={setMain}><Check size={14}/>设主图</button>}<button className="icon-button border" title="前移素材" aria-label="前移素材" onClick={()=>shiftAsset(-1)}><ArrowUp size={14}/></button><button className="icon-button border" title="后移素材" aria-label="后移素材" onClick={()=>shiftAsset(1)}><ArrowDown size={14}/></button></div>
+                <details className="workspace-details"><summary>移动或查看原件</summary><div className="scope-move"><select ref={cropInput} aria-label="目标款式"><option value="">选择其他款式</option>{projects.filter(p=>p.id!==project.id).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="button light" onClick={moveAsset}>移动</button></div><a href={asset.prior || asset.url} target="_blank" rel="noreferrer">打开原始文件</a></details>
+              </> : <p className="muted">上传文件后可设置归属款式、颜色和视角。</p>}
+              <div className="media-check">
+                <div className="section-title">素材检查<span>{required.length-missing.length}/{required.length}</span></div>
+                {required.map(([k,label])=><div className="media-check-row" key={k}>{missing.some(([m])=>m===k)?<span className="pending-check"/>:<CheckCircle2 size={16}/>}<span>{label}</span><small>{missing.some(([m])=>m===k)?'待补交':'已添加'}</small></div>)}
+              </div>
+            </>}
+            {stage===1 && <>
+              {!referenceSource && <p className="muted">在素材库选择照片或图纸，开始美化或叠放。</p>}
+              {referenceSource?.kind==='image' && <PhotoPanel key={'photo-'+referenceSource.id} project={project} image={referenceSource} update={update} toast={setToast} setAlign={setAlign} setMode={setMode} showCompare={showCompare} setShowCompare={setShowCompare} onPreview={setPhotoPreview} loadPhotoDemo={kind=>{
+              const sample={id:'retouch-'+kind,name:'美化样例 · '+({warm:'偏黄',dim:'曝光不足',dark:'阴影细节不足'}[kind])+'.webp',url:'/samples/retouch-'+kind+'.webp',kind:'image',view:'angle'};
+              if(!project.assets.some(a=>a.id===sample.id)) update(p=>({assets:[...p.assets,sample]}));selectAsset(sample);
+              }}/>}
+              {referenceSource && <ReferenceLayers key={'layers-'+referenceSource.id} project={project} source={referenceSource} update={update} shown={align} setShown={setAlign} pinned={pinMode} setPinned={setPinMode} showPhoto={()=>setMode('photo')}/>}
+            </>}
+            {stage===2 && <BuildingPanel project={project} update={update} toast={setToast} setMode={setMode} setThreeView={setThreeView} traceMode={traceMode} setTraceMode={setTraceMode} tracePoints={tracePoints} setTracePoints={setTracePoints} selectAsset={selectAsset} viewer={viewer} ready={ready}/>}
+            {stage===3 && <CalibrationPanel project={project} update={update} results={results} ready={ready} toast={setToast} setMode={setMode} measure={measure} setMeasure={setMeasure} setMeasurementPoints={setMeasurementPoints}/>}
+            {stage===4 && <RenderPanel key={project.id} project={project} cover={cover} results={results} update={update} storeId={storeId} setMode={setMode} setView={setThreeView} setPortrait={setPortrait} viewer={viewer} toast={setToast}/>}
+          </div>
+          <footer className="inspector-footer">
+            {stage>0 && <button className="button light" title="上一步" onClick={()=>openStep(stage-1)}><ArrowLeft size={16}/></button>}
+            {stage<4 ? <button className="button button-primary next-button" onClick={()=>openStep(stage+1)}>下一步 · {stages[stage+1].name}<ArrowRight size={17}/></button> : <button className="button button-primary next-button" onClick={()=>tab('store')}>查看门店 SKU<ArrowRight size={17}/></button>}
+          </footer>
+        </aside>
+      </div>
+      <footer className="workspace-bottom">
+        <div><span className="green-dot"/>{saveStatus || (saved?'草稿已保存 · '+timeText(saved):'当前为草稿')} <span className="status-divider"/>{okCount} 项尺寸通过</div>
+        <button className="button light" onClick={()=>saveDraft()}><Check size={15}/>保存草稿</button>
+      </footer>
+    </main>}
+    {toast && <div className="toast" role="status">{toast}<button className="icon-button" aria-label="关闭提示" onClick={()=>setToast('')}><X size={16}/></button></div>}
+    {help && <Help close={()=>setHelp(false)}/>}
+    {showNew && <div className="modal-backdrop" onClick={()=>setShowNew(false)}><form className="dialog" onSubmit={addProject} onClick={e=>e.stopPropagation()}><div className="dialog-heading"><h2>新建款式</h2><button className="icon-button" type="button" aria-label="关闭" onClick={()=>setShowNew(false)}><X size={18}/></button></div><label>款式名称<input autoFocus value={newName} onChange={e=>setNewName(e.target.value)} maxLength="45" required placeholder="输入款式名称"/></label><button className="button button-primary">创建草稿</button></form></div>}
+  </div>;
+}

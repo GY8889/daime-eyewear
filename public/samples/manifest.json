@@ -1,0 +1,474 @@
+{
+  "archive": "D:/QQ/眼镜图纸资料.zip",
+  "inventory": {
+    "glb": 5,
+    "stp": 4,
+    "fbx": 1,
+    "dwg": 4,
+    "cdr": 5,
+    "png": 49,
+    "jpg": 5
+  },
+  "models": {
+    "sun": {
+      "displayName": "板材太阳款",
+      "origin": {
+        "glb": "眼镜图纸资料/太阳款/3D效果图/板材太阳款.glb",
+        "cad": "眼镜图纸资料/太阳款/二维CAD/CAD板材太阳款.png",
+        "annotated": "眼镜图纸资料/太阳款/CDR/板材太阳款.jpg",
+        "cover": "眼镜图纸资料/太阳款/3D效果图/渲染图.png",
+        "front": "眼镜图纸资料/太阳款/3D效果图/1.png",
+        "top": "眼镜图纸资料/太阳款/3D效果图/2.png",
+        "side": "眼镜图纸资料/太阳款/3D效果图/3.png",
+        "angle": "眼镜图纸资料/太阳款/3D效果图/4.png",
+        "fbx": "眼镜图纸资料/太阳款/三维CAD(此款由设计三维软件画的，没有STP等工业三维文件）/板材太阳款.fbx"
+      },
+      "files": {
+        "cover": "/samples/sun-cover.webp",
+        "hero": "/samples/sun-hero.webp",
+        "front": "/samples/sun-front.webp",
+        "top": "/samples/sun-top.webp",
+        "side": "/samples/sun-side.webp",
+        "angle": "/samples/sun-angle.webp",
+        "detail": "/samples/sun-detail.webp",
+        "tryon": "/samples/sun-tryon.webp",
+        "glb": "/samples/sun.glb",
+        "cad": "/samples/sun-cad.png",
+        "annotated": "/samples/sun-annotated.jpg"
+      },
+      "specificationMm": {
+        "a": 47,
+        "b": 36.9,
+        "dbl": 23,
+        "temple": 145
+      },
+      "toleranceStatus": "待由款式负责人确认",
+      "orientation": {
+        "right": "+X",
+        "up": "+Y",
+        "front": "+Z",
+        "temples": "-Z"
+      },
+      "millimetresPerUnit": 0.040834447592461784,
+      "scaleConfirmed": false,
+      "removeRootEulerXDeg": 7,
+      "meshNodes": {
+        "hingePair": [
+          3,
+          4,
+          5
+        ],
+        "templeInnerPair": [
+          8
+        ],
+        "frameBridgeIntegratedNose": [
+          10
+        ],
+        "templeOuterPair": [
+          13
+        ],
+        "lensPair": [
+          14
+        ]
+      },
+      "measurements": {
+        "a": 47,
+        "b": 36.505,
+        "dbl": 20.362,
+        "frame": 135.107
+      },
+      "measurementStatus": {
+        "a": "比例基准",
+        "b": "比例推算",
+        "dbl": "资料冲突",
+        "temple": "待标定图纸端点",
+        "frame": "模型推算"
+      }
+    },
+    "metal": {
+      "displayName": "金属款",
+      "origin": {
+        "glb": "眼镜图纸资料/金属款/3D效果图/金属款.glb",
+        "cad": "眼镜图纸资料/金属款/二维CAD/金属款.png",
+        "annotated": "眼镜图纸资料/金属款/CDR/金属款.jpg",
+        "cover": "眼镜图纸资料/金属款/3D效果图/渲染图.png",
+        "front": "眼镜图纸资料/金属款/3D效果图/1.png",
+        "top": "眼镜图纸资料/金属款/3D效果图/2.png",
+        "side": "眼镜图纸资料/金属款/3D效果图/3.png",
+        "angle": "眼镜图纸资料/金属款/3D效果图/4.png",
+        "step": "眼镜图纸资料/金属款/三维CAD/金属款.stp"
+      },
+      "files": {
+        "cover": "/samples/metal-cover.webp",
+        "hero": "/samples/metal-hero.webp",
+        "front": "/samples/metal-front.webp",
+        "top": "/samples/metal-top.webp",
+        "side": "/samples/metal-side.webp",
+        "angle": "/samples/metal-angle.webp",
+        "detail": "/samples/metal-detail.webp",
+        "tryon": "/samples/metal-tryon.webp",
+        "glb": "/samples/metal.glb",
+        "cad": "/samples/metal-cad.png",
+        "annotated": "/samples/metal-annotated.jpg",
+        "mobileGlb": "/samples/metal-mobile.glb",
+        "stepPreview": "/samples/metal-step-preview.glb"
+      },
+      "specificationMm": {
+        "a": 52,
+        "b": 38.3,
+        "dbl": 17,
+        "temple": 140
+      },
+      "toleranceStatus": "待由款式负责人确认",
+      "orientation": {
+        "right": "+X",
+        "up": "+Y",
+        "front": "+Z",
+        "temples": "-Z"
+      },
+      "millimetresPerUnit": 1,
+      "scaleConfirmed": true,
+      "meshNodes": {
+        "frameRimPositiveX": [
+          20,
+          26
+        ],
+        "frameRimNegativeX": [
+          21,
+          24
+        ],
+        "lensPositiveX": [
+          32
+        ],
+        "lensNegativeX": [
+          25,
+          41
+        ],
+        "bridge": [
+          42
+        ],
+        "padPositiveX": [
+          35
+        ],
+        "padNegativeX": [
+          45
+        ],
+        "templePositiveX": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "templeNegativeX": [
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19
+        ],
+        "tipPositiveX": [
+          27
+        ],
+        "tipNegativeX": [
+          28
+        ],
+        "hingePositiveX": [
+          29,
+          30,
+          31,
+          47
+        ],
+        "hingeNegativeX": [
+          37,
+          38,
+          39,
+          40
+        ]
+      },
+      "measurements": {
+        "a": 51.173,
+        "b": 37.642,
+        "dbl": 17.313,
+        "frame": 131.947
+      },
+      "measurementStatus": {
+        "a": "GLB 镜片几何投影",
+        "b": "GLB 镜片几何投影",
+        "dbl": "GLB 镜片几何投影",
+        "temple": "待标定图纸端点",
+        "frame": "排除镜腿和脚套"
+      },
+      "derivedFiles": {
+        "mobile": {
+          "bytes": 4630808,
+          "command": "gltf-transform simplify metal.glb metal-mobile.glb --ratio 0.25 --error 0.001",
+          "nodesPreserved": true
+        },
+        "stepPreview": {
+          "bytes": 2651332,
+          "triangles": 90971,
+          "unit": "metre",
+          "source": "眼镜图纸资料/金属款/三维CAD/金属款.stp"
+        }
+      }
+    },
+    "black": {
+      "displayName": "黑框照片参考",
+      "sourceAttachment": "#1 3d5009093b9f8c8ecfc307902c99e719.jpg",
+      "specificationMm": null,
+      "files": {
+        "cover": "/samples/black-cover.webp",
+        "front": "/samples/black-front.webp",
+        "side": "/samples/black-side.webp",
+        "angle": "/samples/black-angle.webp",
+        "folded": "/samples/black-folded.webp",
+        "hinge": "/samples/black-hinge.webp",
+        "pad": "/samples/black-pad.webp",
+        "logo": "/samples/black-logo.webp",
+        "tip": "/samples/black-tip.webp"
+      },
+      "alignment": {
+        "front": {
+          "size": [
+            530,
+            265
+          ],
+          "lensLeftOuter": [
+            [
+              123,
+              29
+            ],
+            [
+              164,
+              32
+            ],
+            [
+              208,
+              47
+            ],
+            [
+              226,
+              80
+            ],
+            [
+              226,
+              105
+            ],
+            [
+              199,
+              172
+            ],
+            [
+              166,
+              201
+            ],
+            [
+              100,
+              212
+            ],
+            [
+              66,
+              200
+            ],
+            [
+              48,
+              165
+            ],
+            [
+              32,
+              111
+            ],
+            [
+              44,
+              56
+            ]
+          ],
+          "lensRightOuter": [
+            [
+              411,
+              29
+            ],
+            [
+              452,
+              32
+            ],
+            [
+              473,
+              46
+            ],
+            [
+              493,
+              82
+            ],
+            [
+              491,
+              118
+            ],
+            [
+              474,
+              176
+            ],
+            [
+              448,
+              202
+            ],
+            [
+              390,
+              213
+            ],
+            [
+              345,
+              203
+            ],
+            [
+              317,
+              174
+            ],
+            [
+              294,
+              112
+            ],
+            [
+              299,
+              77
+            ],
+            [
+              319,
+              44
+            ],
+            [
+              355,
+              32
+            ]
+          ],
+          "basis": [
+            [
+              264,
+              100
+            ],
+            [
+              36,
+              107
+            ],
+            [
+              495,
+              107
+            ]
+          ]
+        },
+        "side": {
+          "size": [
+            530,
+            265
+          ],
+          "templeApproximation": [
+            [
+              14,
+              133
+            ],
+            [
+              90,
+              134
+            ],
+            [
+              220,
+              133
+            ],
+            [
+              313,
+              136
+            ],
+            [
+              373,
+              140
+            ],
+            [
+              412,
+              151
+            ],
+            [
+              448,
+              175
+            ],
+            [
+              490,
+              199
+            ],
+            [
+              509,
+              216
+            ]
+          ],
+          "basis": [
+            [
+              14,
+              133
+            ],
+            [
+              509,
+              216
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "independentDimensionExamples": [
+    {
+      "attachment": "#9 0f6254911f5f07c8ce893bf161a7579c.jpg",
+      "image": "/samples/spec-57-16.jpg",
+      "specificationMm": {
+        "a": 57,
+        "b": 39.6,
+        "dbl": 16,
+        "temple": 140
+      },
+      "local": {
+        "name": "侧视铰链横截竖向标注",
+        "sizeMm": 6
+      },
+      "confirmedSku": null
+    },
+    {
+      "attachment": "#8 9dc91ee082e72edfd148d0b3d4a2833a.png",
+      "image": "/samples/spec-57-18.png",
+      "specificationMm": {
+        "a": 57,
+        "b": 39.2,
+        "dbl": 18,
+        "temple": 140
+      },
+      "local": {
+        "name": "侧视铰链横截竖向标注",
+        "sizeMm": 5
+      },
+      "confirmedSku": null
+    }
+  ],
+  "retouchExamples": [
+    {
+      "kind": "warm",
+      "image": "/samples/retouch-warm.webp",
+      "source": "#1 斜视图合成处理变体"
+    },
+    {
+      "kind": "dim",
+      "image": "/samples/retouch-dim.webp",
+      "source": "#1 斜视图合成处理变体"
+    },
+    {
+      "kind": "dark",
+      "image": "/samples/retouch-dark.webp",
+      "source": "#1 斜视图合成处理变体"
+    }
+  ]
+}
