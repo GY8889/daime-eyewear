@@ -1,7 +1,7 @@
 import React, {useEffect,useRef,useState,lazy,Suspense} from 'react';
 import {Aperture, Archive, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, Box, Check, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, CloudUpload, Expand, Focus, Glasses, House, Image, Images, LayoutGrid, ListChecks, Menu, Plus, QrCode, RotateCcw, ScanLine, Sparkles, Store, Upload, X} from 'lucide-react';
 import {api, uploadFile, makeId} from './api.js';
-import {defaultProjects,dimensionFields,exampleDrawings,identifyFile,inspection,parts,timeText,viewLabels} from './project.js';
+import {captureProjects,defaultProjects,dimensionFields,exampleDrawings,identifyFile,inspection,parts,timeText,viewLabels} from './project.js';
 import {BuildingPanel,CalibrationPanel,PhotoPanel,RenderPanel} from './Panels.jsx';
 import {editReference,pdfPage,referenceFor,ReferenceImage,ReferenceLayers} from './ReferenceLayers.jsx';
 import {enhance} from './photo.js';
@@ -19,7 +19,7 @@ const materialViews = ['angle','front','side','detail','cad'];
 const threeViews = ['front','angle','side','detail','top'];
 const required = [['front','正面'],['angle','45° 斜视'],['side','侧面']];
 const tabs = ['全部','照片','图纸','3D'];
-const getKind = a => a.kind === 'model' ? '3D' : a.view === 'cad' || ['pdf','archive'].includes(a.kind) ? '图纸' : '照片';
+const getKind = a => a.kind === 'model' ? '3D' : ['cad','grid'].includes(a.view) || ['pdf','archive'].includes(a.kind) ? '图纸' : '照片';
 const inputAccept = '.jpg,.jpeg,.png,.webp,.pdf,.glb,.gltf,.bin,.dwg,.cdr,.step,.stp,.fbx';
 const fitText = { '素材': '素材编辑', '修图': '修图与对齐', '建模': '建模与补件', '校验': '尺寸与测点', '渲染发布': '渲染与发布' };
 
@@ -113,7 +113,8 @@ export default function App() {
         const scope = current.storeId;
         const work = await api('/manage/workspace?storeId='+encodeURIComponent(scope));
         if (stop) return;
-        const restored = Array.isArray(work.draft?.projects) && work.draft.projects.length ? work.draft.projects : [...defaultProjects];
+        const savedProjects = Array.isArray(work.draft?.projects) && work.draft.projects.length ? work.draft.projects : [...defaultProjects];
+        const restored = [...savedProjects, ...captureProjects.filter(sample => !savedProjects.some(item => item.id === sample.id))];
         const active = restored.find(p => p.id === work.draft?.active) || restored[0];
         restore.current = true;
         setActor(current);
@@ -580,6 +581,14 @@ export default function App() {
                 <div className="small-action-row"><button className="button light" onClick={()=>replace.current.click()}><RotateCcw size={14}/>替换</button>{asset.kind==='image'&&<button className="button light" onClick={setMain}><Check size={14}/>设主图</button>}<button className="icon-button border" title="前移素材" aria-label="前移素材" onClick={()=>shiftAsset(-1)}><ArrowUp size={14}/></button><button className="icon-button border" title="后移素材" aria-label="后移素材" onClick={()=>shiftAsset(1)}><ArrowDown size={14}/></button></div>
                 <details className="workspace-details"><summary>移动或查看原件</summary><div className="scope-move"><select ref={cropInput} aria-label="目标款式"><option value="">选择其他款式</option>{projects.filter(p=>p.id!==project.id).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="button light" onClick={moveAsset}>移动</button></div><a href={asset.prior || asset.url} target="_blank" rel="noreferrer">打开原始文件</a></details>
               </> : <p className="muted">上传文件后可设置归属款式、颜色和视角。</p>}
+              {project.captureProtocol && <details className="workspace-details">
+                <summary>单反与 1 mm 网格拍摄</summary>
+                <p className="muted">把已用实物尺核验格距的网格贴平在底盘上，与眼镜一起拍入原图。固定机位、焦距、光线和白平衡，补齐正面、斜视、两侧、俯视和局部。</p>
+                <p className="panel-note">当前 8 张眼镜照片尚未同拍网格，附件 9 是独立参考图。底盘与镜框的高度差需另行核对。</p>
+                <label>拍摄设备<input value={project.captureProtocol.camera || ''} placeholder="设备型号待录入，当前附件无 EXIF" onChange={e=>update({captureProtocol:{...project.captureProtocol,camera:e.target.value}})}/></label>
+                <p className="muted">照片标识候选 DW5877 · 50–19–148 mm。款号、标称尺寸、盒高和总外宽请在校验时确认。</p>
+                <button className="button light full" onClick={()=>openStep(3)}><ScanLine size={15}/>打开网格校准</button>
+              </details>}
               <div className="media-check">
                 <div className="section-title">素材检查<span>{required.length-missing.length}/{required.length}</span></div>
                 {required.map(([k,label])=><div className="media-check-row" key={k}>{missing.some(([m])=>m===k)?<span className="pending-check"/>:<CheckCircle2 size={16}/>}<span>{label}</span><small>{missing.some(([m])=>m===k)?'待补交':'已添加'}</small></div>)}

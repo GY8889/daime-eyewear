@@ -3,6 +3,7 @@ import {ArrowDownToLine,Box,Check,Crosshair,ExternalLink,Image,PackageCheck,QrCo
 import {api,uploadFile,download,makeId} from './api.js';
 import {defaultContour,dimensionFields,initialAdjust,initialParameters,parts,viewLabels} from './project.js';
 import {asBlob,autoAdjust,clippingDelta,enhance,imageCanvas,photoStats,recommendBackground} from './photo.js';
+import GridCalibration from './GridCalibration.jsx';
 
 const standardRenderViews=['front','angle','side','detail'];
 const portraitOptions=[['front','模特 · 正面','/portraits/front.jpg'],['angle','模特 · 斜视','/portraits/angle.jpg']];
@@ -82,7 +83,7 @@ export function PhotoPanel({project,image,update,toast,setAlign,setMode,showComp
       const name = (variantName||image.name.replace(/\.[^.]+$/,'')+'-修图')+'.png';
       if (!save) return download(blob,name);
       const result = await uploadFile(new File([blob],name,{type:'image/png'}));
-      update(p=>({assets:[...p.assets,{...image,id:makeId(),main:false,prior:image.url,url:result.url,name,size:blob.size}]}));
+      update(p=>({assets:[...p.assets,{...image,id:makeId(),main:false,prior:image.url,originalUrl:null,url:result.url,name,size:blob.size}]}));
       toast('变体已存入素材库');
     } catch(error){toast(error.message);}
   }
@@ -246,6 +247,7 @@ export function CalibrationPanel({project,update,results,ready,toast,setMode,mea
     toast('已用生成几何的测点重算');
   }
   return <>
+    <GridCalibration key={project.id} project={project} update={update} toast={toast}/>
     <div className="form-grid"><label>导入单位<select value={project.unit||''} onChange={e=>update({unit:e.target.value,measured:{},pointNotes:{}})}><option value="">待确认</option><option value="mm">毫米</option><option value="cm">厘米</option><option value="m">米</option></select></label><label>图纸版次<input value={project.revision||''} placeholder="待确认" onChange={e=>update({revision:e.target.value})}/></label></div>
     <label>标称来源<input value={project.drawingSource||''} onChange={e=>update({drawingSource:e.target.value})} placeholder="归档路径或图纸编号"/></label>
     {project.modelKind==='import' && <details className="workspace-details"><summary>导入轴向与单位比例</summary><label>单位比例（mm / 导入单位）<input type="number" min=".0000001" step="any" value={project.modelMap?.scaleMmPerUnit || project.modelMap?.mmPerUnit || ''} onChange={e=>update({modelMap:{...project.modelMap,scaleMmPerUnit:e.target.value},measured:{},pointNotes:{}})}/></label>
@@ -358,7 +360,8 @@ export function RenderPanel({project,cover,results,update,storeId,setMode,setVie
         price:+price,stock:+stock,isNew:newTag,catalogOpen,fitMin:fitMin?+fitMin:null,fitMax:fitMax?+fitMax:null,fitPenalty:3,dimensions,
         verified:!!readyToVerify,cover:project.renders?.angle||cover.url,model,images,modelMap:altered?null:project.modelMap,
         modelPreview:altered?null:project.modelPreview || null,
-        snapshot:{background:project.background,appearance:project.appearance,parts:project.replacement,view:renderView,portraits:portraitOptions.filter(([key])=>project.renders?.['portrait-'+key]).map(([key])=>key),lighting:'studio-v1',dimensions:results,source:project.drawingSource,revision:project.revision,photoModel:!!project.parameters}};
+        snapshot:{background:project.background,appearance:project.appearance,parts:project.replacement,view:renderView,portraits:portraitOptions.filter(([key])=>project.renders?.['portrait-'+key]).map(([key])=>key),lighting:'studio-v1',dimensions:results,source:project.drawingSource,revision:project.revision,photoModel:!!project.parameters,
+          photoMeasurements:project.photoMeasurements || null,gridCalibrations:project.gridCalibrations || null}};
       const listing = await api('/manage/sku?storeId='+encodeURIComponent(storeId));
       const existing = listing.skus?.find(s=>s.sku===project.sku);
       const skuId = project.skuId || existing?.id;

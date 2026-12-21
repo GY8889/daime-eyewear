@@ -1,0 +1,63 @@
+.grid-dialog {
+  width:min(1160px,calc(100vw - 28px));
+  max-height:calc(100dvh - 28px);
+  padding:0;
+  border:1px solid #dce6d5;
+  border-radius:14px;
+  background:#fff;
+  color:#263c2b;
+  box-shadow:0 20px 90px #152e2a4d;
+}
+.grid-dialog::backdrop {background:#142516a6}
+.grid-dialog-header {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 18px;border-bottom:1px solid #e6ecdf}
+.grid-dialog-header h2 {font-size:20px;line-height:1.3}
+.grid-dialog-header p {font-size:12px;color:#6a7865;margin-top:3px;overflow-wrap:anywhere}
+.grid-dialog-body {display:grid;grid-template-columns:minmax(0,1fr) 285px;gap:16px;padding:16px;align-items:start}
+.grid-photo-panel {min-width:0}
+.grid-photo-toolbar {display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;font-size:12px}
+.grid-photo-toolbar label {display:flex;align-items:center;gap:6px;white-space:nowrap}
+.grid-photo-toolbar select {max-width:85px}
+.grid-photo-scroll {overflow:auto;max-height:calc(100dvh - 180px);border:1px solid #e0e7d9;border-radius:8px;background:#eff2e9;overscroll-behavior:contain}
+.grid-photo {position:relative;cursor:crosshair;min-width:100%;user-select:none}
+.grid-photo.reference-only {cursor:default}
+.grid-photo > img {display:block;width:100%;max-width:none;height:auto;pointer-events:none}
+.grid-point-lines {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.grid-point {position:absolute;display:grid;place-items:center;width:22px;height:22px;border:2px solid white;border-radius:50%;background:#365b2e;color:white;font-size:11px;font-weight:750;transform:translate(-50%,-50%);pointer-events:none;box-shadow:0 1px 5px #13231466}
+.grid-point.measurement {background:#a65325}
+.grid-image-note {margin-top:8px;font-size:11px;color:#6c7866}
+.grid-controls {display:grid;gap:10px;min-width:0;font-size:12px}
+.grid-controls > label,.grid-config-fields label,.grid-measure-section > label {display:grid;gap:4px}
+.grid-controls input:not([type=checkbox]),.grid-controls select,.grid-photo-toolbar select {width:100%;min-width:0;height:36px;border:1px solid #dbe4d4;border-radius:7px;background:#fff;color:#2e422e;padding:5px 7px;font:inherit;margin:0}
+.grid-config-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.grid-config-fields label:first-child {grid-column:1/-1}
+.grid-controls .grid-check {display:flex;align-items:flex-start;gap:7px;line-height:1.5}
+.grid-check input {accent-color:#527d40;flex:none;margin:3px 0 0;width:14px;height:14px}
+.grid-hint {color:#687562;font-size:11px;line-height:1.6}
+.grid-action-row {display:flex;gap:7px;flex-wrap:wrap}
+.grid-full {width:100%;min-height:36px}
+.grid-measure-section {display:grid;gap:9px;border-top:1px solid #e2e9db;padding-top:12px}
+.grid-result {display:grid;gap:3px;padding:10px 12px;border-radius:8px;border:1px solid #dbe7cf;background:#f0f7e8}
+.grid-result > strong {font-size:24px;line-height:1.2}
+.grid-result small {font-size:12px}
+.grid-result span,.grid-result p {font-size:11px;color:#547047}
+.grid-error {background:#fff2e8;border:1px solid #edcfb4;color:#88552d;border-radius:7px;padding:8px 10px;font-size:12px;line-height:1.5}
+.grid-notice {padding:11px;border-radius:8px;background:#f1f4ec;color:#58694c;font-size:12px;line-height:1.6}
+.grid-saved {font-size:11px;color:#527d40}
+.grid-records {display:grid;gap:7px;margin:8px 0;padding:0;list-style:none}
+.grid-records li {display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:7px;border:1px solid #e0e8d8;border-radius:6px;font-size:10px}
+.grid-records small {grid-column:1/-1;color:#7b765f;font-size:9px}
+.grid-capture-guide ol {padding-left:18px;margin:5px 0;display:grid;gap:4px;line-height:1.65;font-size:10px;color:#65745c}
+@media(max-width:700px) {
+  .grid-dialog {width:calc(100vw - 16px);max-height:calc(100dvh - 16px);border-radius:10px}
+  .grid-dialog-header {padding:11px 12px}
+  .grid-dialog-header h2 {font-size:17px}
+  .grid-dialog-body {grid-template-columns:minmax(0,1fr);gap:13px;padding:11px}
+  .grid-photo-toolbar {flex-wrap:wrap;font-size:11px}
+  .grid-photo-scroll {max-height:48dvh}
+  .grid-controls {font-size:12px}
+  .grid-controls input:not([type=checkbox]),.grid-controls select {height:39px}
+  .grid-config-fields {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .grid-config-fields label:first-child {grid-column:auto}
+  .grid-action-row .button {flex:1;min-height:36px}
+  .grid-full {min-height:40px}
+}
