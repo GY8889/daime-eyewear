@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Box, Camera, Check, ChevronRight, Coins,
-  Download, Focus, Glasses, ImagePlus, Link2, Maximize2, RotateCcw, ScanFace, Share2,
+  Download, Focus, Glasses, House, ImagePlus, Link2, Maximize2, RotateCcw, ScanFace, Share2,
   ShoppingBag, SlidersHorizontal, Store, Trash2, X,
 } from 'lucide-react';
 import ModelViewer from './ModelViewer.jsx';
@@ -20,6 +20,8 @@ const dimensions = [['a', '镜片宽 A'], ['b', '镜片高 B'], ['dbl', '镜片�
 const portraits = [['/portraits/front.jpg', '正面示例'], ['/portraits/angle.jpg', '斜视示例']];
 const shareStorageKey = 'daimo-public-card';
 let sessionReady;
+// 试戴和选购内容仅保留在当前标签页的运行内存中。
+let customerDraft = { photos: [], cart: [], measurement: null, card: null };
 
 async function api(url, method = 'GET', body) {
   const response = await fetch('/api/public' + url, {
@@ -51,14 +53,14 @@ function Notice({ children, tone = '', ...props }) {
   return children && <p role="status" className={'cu-notice ' + tone} {...props}>{children}</p>;
 }
 
-export default function Customer() {
+export default function Customer({ onNavigate }) {
   const [route, setRoute] = useState(() => location.pathname + location.search);
   const [viewState, setViewState] = useState({ route: '', busy: true });
   const [panel, setPanel] = useState('product');
-  const [photos, setPhotos] = useState([]);
-  const [cart, setCart] = useState([]);
-  const [measurement, setMeasurement] = useState(null);
-  const [card, setCard] = useState(null);
+  const [photos, setPhotos] = useState(() => customerDraft.photos);
+  const [cart, setCart] = useState(() => customerDraft.cart);
+  const [measurement, setMeasurement] = useState(() => customerDraft.measurement);
+  const [card, setCard] = useState(() => customerDraft.card);
   const [share, setShare] = useState(() => {
     try { return JSON.parse(localStorage.getItem(shareStorageKey) || 'null'); }
     catch { return null; }
@@ -67,6 +69,10 @@ export default function Customer() {
   const [shared, setShared] = useState(null);
   const [checkedShares, setCheckedShares] = useState({});
   const [buyMessage, setBuyMessage] = useState('');
+
+  useEffect(() => {
+    customerDraft = { photos, cart, measurement, card };
+  }, [photos, cart, measurement, card]);
 
   useEffect(() => {
     try {
@@ -161,6 +167,14 @@ export default function Customer() {
         <span>戴么眼镜<small>DAIMO EYEWEAR</small></span>
       </a>
       <div className="cu-header-right">
+        <a className="cu-icon-btn cu-home" href="/" aria-label="返回首页" onClick={event => {
+          customerDraft = { photos, cart, measurement, card };
+          onNavigate?.(event, '/');
+        }}>
+          <House size={19} aria-hidden="true"/>
+          <span className="cu-home-label-full">返回首页</span>
+          <span className="cu-home-label-compact" aria-hidden="true">首页</span>
+        </a>
         <button type="button" className="cu-icon-btn cu-nav-card" title="候选试戴" onClick={() => switchPanel('card')}>
           <ScanFace size={19}/><span>模卡</span>{photos.length > 0 && <b>{photos.length}</b>}
         </button>

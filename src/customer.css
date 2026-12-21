@@ -51,6 +51,8 @@
   color: var(--cu-ink);
 }
 .cu-back { color: var(--cu-muted); padding-left: 0; margin-bottom: 14px; }
+.cu-home { border: 1px solid var(--cu-line); background: #fff; text-decoration: none; font-size: 14px; white-space: nowrap; }
+.cu-home-label-compact { display: none; }
 .cu-icon-btn:hover, .cu-back:hover { background: var(--cu-soft); }
 .cu-icon-btn b { display: grid; place-items: center; min-width: 18px; height: 18px; border-radius: 99px; background: var(--cu-lime); font-size: 11px; }
 .cu-content { max-width: 1280px; margin: 0 auto; padding: 26px clamp(16px, 4vw, 57px) 68px; }
@@ -287,7 +289,16 @@
   .cu-shop-hero { min-height: 285px; }
 }
 @media (max-width: 620px) {
-  .cu-header { padding-top: 11px; padding-bottom: 11px; }
+  .cu-header { padding-top: 11px; padding-bottom: 11px; column-gap: 6px; }
+  .cu-brand { font-size: 15px; gap: 7px; }
+  .cu-brand small { display: none; }
+  .cu-brand-symbol { width: 32px; height: 32px; border-radius: 10px; }
+  .cu-header-right { flex-wrap: nowrap; gap: 1px; }
+  .cu-header-right .cu-icon-btn { position: relative; font-size: 12px; gap: 3px; padding: 6px 5px; min-width: 32px; }
+  .cu-header-right .cu-icon-btn svg { width: 16px; height: 16px; }
+  .cu-header-right .cu-icon-btn b { position: absolute; top: -2px; right: 0; min-width: 15px; height: 15px; font-size: 9px; }
+  .cu-home-label-full { display: none; }
+  .cu-home-label-compact { display: inline; }
   .cu-content { padding-top: 15px; padding-bottom: 92px; }
   .cu-detail, .cu-try-grid, .cu-checkout-grid, .cu-card-result { grid-template-columns: minmax(0, 1fr); }
   .cu-detail { gap: 17px; }

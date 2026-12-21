@@ -66,10 +66,18 @@ function Project() {
     </section></main>;
   }
 
+  function navigate(event, path) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    history.pushState(null, '', path);
+    setAddress(location.href);
+    window.scrollTo({ top: 0 });
+  }
+
   const isCustomer = /^\/(p|shop|card|s|c)(\/|$)/.test(url.pathname);
   const isHome = url.pathname === '/' && !['#workbench', '#stores'].includes(url.hash);
   return <Suspense fallback={<p className="app-loading">正在打开戴么眼镜…</p>}>
-    {isHome ? <Home/> : isCustomer ? <Customer/> : <App/>}
+    {isHome ? <Home onNavigate={navigate}/> : isCustomer ? <Customer onNavigate={navigate}/> : <App/>}
   </Suspense>;
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Glasses } from 'lucide-react';
 import './home.css';
 
-export default function Home() {
+export default function Home({ onNavigate }) {
   const [product, setProduct] = useState(null);
   const [imageFailed, setImageFailed] = useState(false);
 
@@ -35,7 +35,7 @@ export default function Home() {
           <h1>眼镜线上体验</h1>
           <p>看 3D、试戴、生成五图模卡。</p>
           <nav className="project-home-links" aria-label="项目入口">
-            <a className="project-home-button primary" href="/shop/main">进入顾客店铺 <span aria-hidden="true">↗</span></a>
+            <a className="project-home-button primary" href="/shop/main" onClick={event => onNavigate?.(event, '/shop/main')}>进入顾客店铺 <span aria-hidden="true">↗</span></a>
             <div className="project-home-secondary">
               <a className="project-home-button" href="/workbench#workbench">产品工作台</a>
               <a className="project-home-button" href="/workbench#stores">多级门店</a>
