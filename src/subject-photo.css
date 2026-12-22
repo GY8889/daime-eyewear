@@ -1,0 +1,29 @@
+.subject-entry {display:grid;gap:5px;margin:8px 0}
+.subject-entry > small {font-size:10px;color:#6b7c60}
+.subject-dialog {width:min(1180px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:0;border:1px solid #dce6d5;border-radius:14px;background:#fff;color:#263c2b;box-shadow:0 20px 90px #152e2a4d}
+.subject-dialog::backdrop {background:#142516a6}
+.subject-dialog-header {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid #e6ecdf}
+.subject-dialog-header h2 {font-size:19px;margin:0}
+.subject-dialog-header p {font-size:12px;color:#6a7865;margin:3px 0 0;overflow-wrap:anywhere}
+.subject-dialog-body {display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:16px;padding:16px;align-items:start}
+.subject-editor-main {min-width:0;display:grid;gap:10px}
+.subject-tools {display:flex;flex-wrap:wrap;gap:6px}
+.subject-tools .selected {background:#e7f2d8;border-color:#99b77c;color:#2c5035}
+.subject-editor-scroll {max-height:calc(100dvh - 190px);overflow:auto;border:1px solid #dfe7d8;border-radius:8px;background-color:#eff1e9;background-image:linear-gradient(45deg,#dfe3d9 25%,transparent 25%),linear-gradient(-45deg,#dfe3d9 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#dfe3d9 75%),linear-gradient(-45deg,transparent 75%,#dfe3d9 75%);background-size:20px 20px;background-position:0 0,0 10px,10px -10px,-10px 0;overscroll-behavior:contain}
+.subject-editor-surface {position:relative;min-height:80px;line-height:0}
+.subject-editor-surface canvas {display:block;width:100%;height:auto;max-width:none;touch-action:none;cursor:crosshair}
+.subject-selection {position:absolute;border:2px solid #528039;background:#b4df8122;pointer-events:none;box-sizing:border-box}
+.subject-controls {display:grid;gap:12px;font-size:12px;min-width:0}
+.subject-controls p {margin:0;line-height:1.7;color:#5f7157}
+.subject-controls label {display:grid;grid-template-columns:1fr auto;gap:6px}
+.subject-controls input[type=range] {grid-column:1/-1;width:100%;accent-color:#82a456}
+.subject-controls small {font-size:10px;color:#728269}
+.subject-controls p.subject-error {color:#8b542e;background:#fff2e8;border:1px solid #edcfb4;border-radius:7px;padding:8px;font-size:11px}
+@media(max-width:700px) {
+  .subject-dialog {width:calc(100vw - 14px);max-height:calc(100dvh - 14px);border-radius:10px}
+  .subject-dialog-header {padding:11px 12px}
+  .subject-dialog-body {grid-template-columns:1fr;padding:10px;gap:14px}
+  .subject-editor-scroll {max-height:48dvh}
+  .subject-tools .button {flex:1;padding:6px;font-size:11px;min-height:36px}
+  .subject-controls {gap:10px}
+}

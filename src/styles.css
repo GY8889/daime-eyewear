@@ -64,7 +64,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
 .popover button {display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;gap:5px;border:0;background:transparent;padding:7px 8px;border-radius:6px;font-size:12px}
 .popover button.selected,.popover button:hover {background:#edf4e7}
 .popover small {color:var(--muted)}
-.step-nav {display:grid;grid-template-columns:repeat(5,1fr);background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:7px;gap:7px;margin-bottom:16px}
+.step-nav {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:7px;gap:7px;margin-bottom:16px}
 .step-nav button {width:100%;min-height:51px;display:flex;align-items:center;gap:11px;text-align:left;border:1px solid transparent;background:transparent;border-radius:8px;padding:6px 11px;position:relative}
 .step-nav button.active {background:#eef5e5;border-color:#dce8d0}
 .step-nav button:hover {background:#f1f6ec}
@@ -74,7 +74,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
 .step-caption strong {font-size:13px}
 .step-caption small {font-size:10px;color:#788375}
 .step-chevron {color:#9ca995;flex:none}
-.studio-columns {display:grid;grid-template-columns:minmax(195px,.85fr) minmax(0,2.62fr) minmax(245px,1.12fr);gap:15px;align-items:stretch}
+.studio-columns {display:grid;grid-template-columns:minmax(185px,215px) minmax(0,1fr) minmax(270px,305px);gap:15px;align-items:stretch}
+.studio-columns.materials-hidden {grid-template-columns:minmax(0,1fr) minmax(270px,305px)}
 .studio-card {min-width:0;min-height:590px;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 2px 5px #29342404;position:relative}
 .panel-header {display:flex;align-items:center;gap:9px;min-height:67px;padding:13px 14px;border-bottom:1px solid #edf0e8}
 .panel-icon {width:35px;height:35px;display:grid;place-items:center;background:#edf2e8;color:#486344;border-radius:9px;flex:none}
@@ -105,6 +106,14 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
 .upload-zone strong {font-size:12px;color:#354f36;margin-top:3px;font-weight:710}
 .upload-zone small {font-size:9px;color:#71806d}
 .central {overflow:hidden}
+.canvas-header {flex-wrap:wrap;row-gap:7px}
+.canvas-header .materials-toggle {margin-left:auto;font-size:10px;padding:4px 7px;min-height:29px}
+.canvas-header .view-toggle {margin-left:0}
+.subject-canvas-actions {display:flex;align-items:center;gap:6px;padding:7px 11px 0}
+.subject-canvas-actions .button {font-size:10px;padding:4px 7px;min-height:28px}
+.subject-empty {max-width:360px;line-height:1.6}
+.subject-empty .small-action-row {justify-content:center;flex-wrap:wrap}
+.photo-surface .subject-display {width:100%;height:100%;grid-area:1/1;overflow:hidden}
 .view-toggle {margin-left:auto;display:flex;white-space:nowrap;border-radius:8px;background:#f2f5ef;padding:3px;gap:2px}
 .view-toggle button {display:flex;align-items:center;gap:5px;justify-content:center;border:0;border-radius:6px;background:none;color:#61745d;padding:5px 8px;font-size:11px}
 .view-toggle button.active {background:#fff;box-shadow:0 1px 4px #23392316;color:#324b35;font-weight:700}
@@ -112,6 +121,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
 .work-canvas:before,.work-canvas:after {content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;opacity:.56}
 .work-canvas:before {background-image:linear-gradient(90deg,#fff4 1px,transparent 1px),linear-gradient(#fff4 1px,transparent 1px);background-size:38px 38px;mask-image:radial-gradient(ellipse,#000 8%,transparent 77%)}
 .work-canvas:after {background:radial-gradient(circle at 72% 29%,#fff3,transparent 62%)}
+.materials-hidden .work-canvas {aspect-ratio:1.7;min-height:410px;max-height:720px}
 .canvas-three {cursor:grab}
 .canvas-three:active {cursor:grabbing}
 .canvas-picking {cursor:crosshair!important}
@@ -217,6 +227,10 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
 .release-box {margin-top:8px;display:grid;justify-items:start;gap:5px}
 .release-box a {display:flex;align-items:center;gap:6px;font-size:11px}
 .release-box img {width:106px;border:1px solid var(--line);border-radius:7px}
+.render-gallery {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:8px}
+.render-gallery a {display:grid;gap:3px;min-width:0;padding:5px;border:1px solid var(--line);border-radius:7px;background:#f7f9f3;text-decoration:none;color:#52664b;font-size:10px;text-align:center}
+.render-gallery img {width:100%;height:75px;object-fit:contain;border-radius:4px;background:#fff}
+.render-gallery span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .workspace-bottom {min-height:46px;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;color:#65765f;font-size:11px}
 .workspace-bottom>div {display:flex;align-items:center;gap:6px}
 .status-divider {width:1px;height:12px;background:#d9e3d1;margin:0 2px}
@@ -232,7 +246,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
 .toast .icon-button:hover {background:#496750}
 @media (max-width:1150px) {
   .workspace {padding-inline:2.1%}
-  .studio-columns {grid-template-columns:minmax(170px,.85fr) minmax(0,2.2fr) minmax(212px,1.1fr);gap:10px}
+  .studio-columns {grid-template-columns:180px minmax(0,1fr) minmax(245px,275px);gap:10px}
+  .studio-columns.materials-hidden {grid-template-columns:minmax(0,1fr) minmax(245px,275px)}
   .main-nav {gap:16px}
   .shell-header {padding-inline:2.1%}
   .step-nav button {padding-inline:7px}
@@ -240,10 +255,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
 }
 @media (max-width:930px) {
   .studio-columns {grid-template-columns:169px minmax(0,1fr)}
+  .studio-columns.materials-hidden {grid-template-columns:minmax(0,1fr)}
   .studio-card {min-height:0}
   .inspector {grid-column:1/-1}
   .inspector-body {max-height:none}
   .work-canvas {min-height:300px}
+  .materials-hidden .work-canvas {min-height:350px}
   .step-chevron {display:none}
 }
 @media (max-width:620px) {
@@ -274,15 +291,20 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
   .step-caption small {display:none}
   .step-icon {width:24px;height:24px}
   .step-icon svg {width:14px}
-  .studio-columns {grid-template-columns:1fr;gap:8px}
+  .studio-columns,.studio-columns.materials-hidden {grid-template-columns:1fr;gap:8px}
   .central {grid-row:1}
   .inspector {grid-column:auto}
   .work-canvas {min-height:220px;margin:7px 7px 0}
+  .materials-hidden .work-canvas {min-height:250px;aspect-ratio:1.35;max-height:none}
   .panel-header {min-height:47px;padding:6px 8px}
   .panel-icon {width:27px;height:27px}
   .panel-icon svg {width:15px}
   .panel-header h2 {font-size:13px}
   .panel-header p {font-size:9px}
+  .canvas-header .materials-toggle {padding:4px;font-size:9px;gap:3px;min-height:27px}
+  .canvas-header .panel-icon {display:none}
+  .canvas-header .view-toggle button {font-size:10px;padding:4px 6px}
+  .subject-canvas-actions {padding:6px 7px 0}
   .canvas-strip {gap:4px;margin:6px}
   .canvas-strip button {min-width:39px;padding:2px}
   .canvas-strip img,.strip-fallback {height:33px}

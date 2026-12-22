@@ -1,9 +1,12 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {ArrowDownToLine,Box,Check,Crosshair,ExternalLink,Image,PackageCheck,QrCode,RotateCcw,ScanLine,Sparkles,Undo2} from 'lucide-react';
 import {api,uploadFile,download,makeId} from './api.js';
-import {defaultContour,dimensionFields,initialAdjust,initialParameters,parts,viewLabels} from './project.js';
+import {dimensionFields,initialAdjust,parts,viewLabels} from './project.js';
 import {asBlob,autoAdjust,clippingDelta,enhance,imageCanvas,photoStats,recommendBackground} from './photo.js';
 import GridCalibration from './GridCalibration.jsx';
+import {detectLensContour} from './lens-contour.js';
+import {subjectFor} from './subject-photo.js';
+import {createPhotoModel,matchesPhotoModelSource,normalizePhotoContour,photoModelDefaults,photoModelSources} from './photo-model.js';
 
 const standardRenderViews=['front','angle','side','detail'];
 const portraitOptions=[['front','模特 · 正面','/portraits/front.jpg'],['angle','模特 · 斜视','/portraits/angle.jpg']];
@@ -113,9 +116,19 @@ export function PhotoPanel({project,image,update,toast,setAlign,setMode,showComp
   </>;
 }
 
-export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMode,setTraceMode,tracePoints,setTracePoints,selectAsset,viewer,ready}) {
-  const projectDefaults = () => project.parameters || {...initialParameters,contour:project.referenceContour || defaultContour};
-  const [params,setParams] = useState(projectDefaults);
+export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMode,setTraceMode,tracePoints,setTracePoints,selectAsset,viewer,ready,activeAssetId}) {
+  const sources = photoModelSources(project);
+  const preferredSource = () => sources.find(item=>item.id===activeAssetId) || sources.find(item=>matchesPhotoModelSource(project.photoModelDraft,item)) || sources.find(item=>item.view==='front') || sources[0];
+  const [sourceId,setSourceId] = useState(()=>preferredSource()?.id || '');
+  const photo = sources.find(item=>item.id===sourceId) || preferredSource();
+  const savedDraft = matchesPhotoModelSource(project.photoModelDraft,photo) ? project.photoModelDraft : null;
+  const [params,setParams] = useState(()=>photoModelDefaults(project,photo));
+  const [contourMode,setContourMode] = useState(savedDraft?.contourMode || 'standard');
+  const [contourPoints,setContourPoints] = useState(savedDraft?.contourPoints || []);
+  const [buildError,setBuildError] = useState('');
+  const [detecting,setDetecting] = useState(false);
+  const detectionRevision = useRef(0);
+  useEffect(()=>()=>{detectionRevision.current++;},[]);
   const [partChoice,setPartChoice] = useState(project.replacement?.id || '');
   const [autoPart,setAutoPart] = useState('tip');
   const [evidence,setEvidence] = useState(false);
@@ -126,39 +139,118 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
   const localInput = useRef(null);
   const undo = project.replacementUndo;
   const appearance = project.appearance || {};
-  const photo = project.assets.find(a=>a.kind==='image' && a.view==='front');
   const reference = ['front','side','angle'].map(v=>project.assets.find(a=>a.kind==='image'&&a.view===v));
   const details = project.assets.filter(a=>a.part);
   const partAssets=details.filter(a=>a.kind==='model' && a.part==='tip');
   const canSwap=!!(project.parameters || project.modelMap?.meshNodes?.tipPositiveX?.length);
-  useEffect(()=>{setParams(projectDefaults());setPartChoice(project.replacement?.id || '');setEvidence(false);},[project.id]);
+  useEffect(()=>{setSourceId(preferredSource()?.id || '');setPartChoice(project.replacement?.id || '');},[project.id]);
+  useEffect(()=>{
+    if (sources.some(item=>item.id===activeAssetId)) setSourceId(activeAssetId);
+  },[activeAssetId]);
+  useEffect(()=>{
+    const stored = matchesPhotoModelSource(project.photoModelDraft,photo) ? project.photoModelDraft : null;
+    detectionRevision.current++;
+    setDetecting(false);
+    setParams(photoModelDefaults(project,photo));
+    setContourMode(stored?.contourMode || 'standard');
+    setContourPoints(stored?.contourPoints || []);
+    setEvidence(false);
+    setBuildError('');
+    setTracePoints([]);
+    setTraceMode(false);
+  },[project.id,photo?.id,photo?.url]);
+
+  function persistDraft(nextParams=params,nextMode=contourMode,nextPoints=contourPoints) {
+    if (!photo) return;
+    update({photoModelDraft:{sourceId:photo.id,sourceUrl:photo.url,parameters:nextParams,contourMode:nextMode,contourPoints:nextPoints}});
+  }
+  function editParameter(key,value) {
+    const next = {...params,[key]:value};
+    setParams(next);
+    setEvidence(false);
+    setBuildError('');
+    persistDraft(next);
+  }
+  function reportBuildError(error) {
+    const message = error instanceof Error ? error.message : error;
+    setBuildError(message);
+    toast(message);
+  }
+  function importDimensions() {
+    const imported = photoModelDefaults({...project,photoModelDraft:null,parameters:null},photo);
+    const next = {...params};
+    for (const [key,field] of [['a','lensWidth'],['b','lensHeight'],['dbl','bridge'],['temple','temple'],['width','outer']]) {
+      if (project.nominal?.[key] !== '' && project.nominal?.[key] != null && +project.nominal[key] > 0) next[field] = imported[field];
+    }
+    if (!project.nominal?.width) next.outer = Math.max(+next.outer,+next.lensWidth*2 + +next.bridge + +next.rim*2);
+    setParams(next);
+    setEvidence(false);
+    setBuildError('');
+    persistDraft(next);
+    toast('已带入校验中的标称尺寸，请核对剩余生成参数');
+  }
 
   function outline() {
     if(traceMode) {
-      setTraceMode(false);
-      if(tracePoints.length<6) {toast('至少标记 6 个轮廓点');return;}
-      const xs=tracePoints.map(p=>p[0]),ys=tracePoints.map(p=>p[1]);
-      const minX=Math.min(...xs),minY=Math.min(...ys),w=Math.max(...xs)-minX,h=Math.max(...ys)-minY;
-      if(w<.07 || h<.07){toast('请标记完整单侧镜片轮廓');return;}
-      setParams({...params,contour:tracePoints.map(([x,y])=>[(x-minX)/w,(y-minY)/h])});
+      try {
+        const contour = normalizePhotoContour(tracePoints);
+        const next = {...params,contour};
+        setParams(next);
+        setContourPoints(tracePoints.map(point=>[...point]));
+        setContourMode('traced');
+        setTraceMode(false);
+        setBuildError('');
+        persistDraft(next,'traced',tracePoints);
+        toast('当前照片的镜片轮廓已保存，可确认尺寸并生成');
+      } catch (error) {reportBuildError(error);}
       return;
     }
-    if(!photo){toast('请先上传并归类正面素材');return;}
+    if(!photo){reportBuildError('请先上传并选择一张正面照片');return;}
     selectAsset(photo);
     setMode('photo');
     setTracePoints([]);
     setTraceMode(true);
   }
+  async function detectContour() {
+    if(!photo) return reportBuildError('请先上传并选择正面照片');
+    const revision=++detectionRevision.current;
+    setDetecting(true);
+    setBuildError('');
+    try {
+      const detected=await detectLensContour(subjectFor(project,photo)?.url || photo.url);
+      if(revision!==detectionRevision.current) return;
+      const contour=normalizePhotoContour(detected.points);
+      const next={...params,contour};
+      setParams(next);
+      setContourMode('subject');
+      setContourPoints(detected.points);
+      setTracePoints(detected.points);
+      selectAsset(photo);
+      setMode('photo');
+      setTraceMode(true);
+      setEvidence(false);
+      persistDraft(next,'subject',detected.points);
+      toast('已识别镜片开口，请复核画布轮廓和尺寸后生成');
+    } catch(error) {if(revision===detectionRevision.current)reportBuildError(error);}
+    finally {if(revision===detectionRevision.current)setDetecting(false);}
+  }
   function generate() {
-    const numeric = Object.fromEntries(Object.entries(params).map(([k,v])=>[k,k==='contour'?v:+v]));
-    if(!reference[0] || !['lensWidth','lensHeight','bridge','temple','outer','rim','depth','bend'].every(k=>Number.isFinite(numeric[k])&&numeric[k]>0) || numeric.outer < 2*numeric.lensWidth+numeric.bridge) {
-      return toast('请补正面照片，确认标注尺寸且总外宽不小于两镜片和间距。');
-    }
-    if(!evidence){toast('请确认生成所用的录入尺寸；样例数值可用来演示。');return;}
-    const normalized = {...numeric,contour:numeric.contour || defaultContour};
-    update({modelKind:'photo',model:null,parameters:normalized,unit:'mm',modelMap:null,modelPreview:null,measured:{},pointNotes:{},replacement:null,replacementUndo:null});
-    setMode('3d');setThreeView('angle');
-    toast('已生成近似模型，请在校验页面复测');
+    try {
+      if(!evidence) throw new Error('请核对当前八项尺寸，再勾选确认用于近似生成');
+      const points = traceMode ? tracePoints : contourPoints;
+      const method = traceMode && contourMode!=='subject' ? 'traced' : contourMode;
+      const model = createPhotoModel(project,photo,params,method,points);
+      setTraceMode(false);
+      setBuildError('');
+      setContourMode(method);
+      setContourPoints(points.map(point=>[...point]));
+      setParams(model.parameters);
+      update({modelKind:'photo',model:null,...model,unit:'mm',modelMap:null,modelPreview:null,measured:{},pointNotes:{},replacement:null,replacementUndo:null,
+        photoModelDraft:{sourceId:photo.id,sourceUrl:photo.url,parameters:model.parameters,contourMode:method,contourPoints:points},
+      });
+      setMode('3d');setThreeView('angle');
+      toast('已生成可旋转的近似模型，可查看、换件和导出 GLB');
+    } catch (error) {reportBuildError(error);}
   }
   function install(part) {
     if (!canSwap) return toast('当前网格缺少独立脚套节点，请拆分或生成参数化模型。');
@@ -189,13 +281,25 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
     {project.assets.filter(a=>a.kind==='model' && !a.part).map(a=><button key={a.id} className="button light full in-panel" onClick={()=>selectAsset(a)}><Box size={15}/>{a.name}</button>)}
     {ready && <p className="panel-note">场景范围 {ready.size.map(n=>n.toFixed(2)).join(' × ')} {project.modelMap || project.modelKind==='photo' ? 'mm / 已映射':'场景单位'}</p>}
     <details className="workspace-details" open={!project.model}><summary>照片轮廓生成</summary>
-      <p className="muted">正面、侧面和斜视 {reference.filter(Boolean).length}/3。几何按已确认输入生成，细节和缺失视角使用近似。</p>
-      <div className="small-action-row"><button className="button light" onClick={outline}><ScanLine size={15}/>{traceMode?'使用描点轮廓':'描绘镜片轮廓'}</button><button className="icon-button border" title="清除轮廓标点" onClick={()=>setTracePoints([])}><RotateCcw size={15}/></button></div>
+      <label>建模正面照片<select value={photo?.id || ''} onChange={event=>{const item=sources.find(source=>source.id===event.target.value);setSourceId(event.target.value);if(item)selectAsset(item);}}>
+        {!sources.length && <option value="">请先上传照片</option>}
+        {sources.map(item=><option key={item.id} value={item.id}>{viewLabels[item.view] || '照片'} · {item.name}</option>)}
+      </select></label>
+      <p className="muted">选择当前款式的正视照片。已归类正面、侧面和斜视 {reference.filter(Boolean).length}/3。尺寸沿用校验中的标称值，其余输入请核对。缺少视角的厚度、弯折和细节采用近似。</p>
+      <button className="button light full" onClick={importDimensions}>带入校验标称尺寸</button>
+      <label>镜片轮廓<select value={contourMode} onChange={event=>{setContourMode(event.target.value);setBuildError('');persistDraft(params,event.target.value);}}>
+        <option value="standard">标准近似轮廓</option><option value="traced">当前照片描点轮廓</option><option value="subject">自动识别轮廓 · 待复核</option>
+      </select></label>
+      <p className="panel-note">{contourMode==='standard'?'按下方尺寸生成标准近似镜架。描绘当前照片的镜片开口，可进一步贴近这款眼镜。':contourPoints.length?'已绑定当前照片的 '+contourPoints.length+' 个轮廓点。':'请描绘同一侧镜片开口，依次点选至少 6 点，再点击使用。'}</p>
+      <button className="button light full" disabled={!photo || detecting} onClick={detectContour}><ScanLine size={15}/>{detecting?'正在识别镜片轮廓…':'自动识别镜片轮廓'}</button>
+      <div className="small-action-row"><button className="button light" disabled={!photo} onClick={outline}><ScanLine size={15}/>{traceMode?'使用描点轮廓':'描绘镜片轮廓'}</button><button className="icon-button border" title="撤销轮廓标点" aria-label="撤销轮廓标点" disabled={!tracePoints.length} onClick={()=>setTracePoints(points=>points.slice(0,-1))}><Undo2 size={15}/></button><button className="icon-button border" title="清除轮廓标点" aria-label="清除轮廓标点" onClick={()=>{setTracePoints([]);setContourPoints([]);persistDraft(params,contourMode,[]);}}><RotateCcw size={15}/></button></div>
       <div className="form-grid">
-        {[['lensWidth','盒宽 A'],['lensHeight','盒高 B'],['bridge','镜片间距'],['temple','侧视镜腿'],['outer','估计外宽'],['rim','圈口宽度'],['depth','镜框厚度'],['bend','镜腿弯曲']].map(([k, label])=><label key={k}>{label}<input type="number" min=".1" max="250" step=".1" value={params[k]} onChange={e=>setParams({...params,[k]:e.target.value})}/></label>)}
+        {[['lensWidth','盒宽 A'],['lensHeight','盒高 B'],['bridge','镜片间距'],['temple','侧视镜腿'],['outer','总外宽'],['rim','圈口宽度'],['depth','镜框厚度'],['bend','镜腿弯曲']].map(([k, label])=><label key={k}>{label}（mm）<input type="number" min=".1" max="500" step=".1" value={params[k]} onChange={e=>editParameter(k,e.target.value)}/></label>)}
       </div>
       <label className="checkbox"><input type="checkbox" checked={evidence} onChange={e=>setEvidence(e.target.checked)}/>确认当前输入尺寸用于近似生成</label>
-      <button className="button button-primary full" onClick={generate}><Box size={16}/>生成可旋转模型</button>
+      {buildError && <p className="panel-note" role="alert">{buildError}</p>}
+      <button className="button button-primary full" disabled={!photo || detecting} onClick={generate}><Box size={16}/>生成可旋转模型</button>
+      {project.modelProvenance && <p className="panel-note">{matchesPhotoModelSource(project.modelProvenance,photo)?'模型来源 '+project.modelProvenance.sourceName+' · '+(project.modelProvenance.contourMethod==='standard-approximation'?'标准近似轮廓':project.modelProvenance.contourMethod==='subject'?'照片识别轮廓':'照片描点轮廓'):'已选择其他照片，请核对轮廓和尺寸后重新生成。'}</p>}
     </details>
     <details className="workspace-details"><summary>节点与配件</summary>
       <p className="muted">{project.parameters?'已分件，单位毫米。':'导入网格沿用来源节点。可分配材质组，网格内一体零件需先拆分。'}</p>
@@ -265,145 +369,176 @@ export function CalibrationPanel({project,update,results,ready,toast,setMode,mea
   </>;
 }
 
-export function RenderPanel({project,cover,results,update,storeId,setMode,setView,setPortrait,viewer,toast}) {
+export function RenderPanel({project,cover,update,setMode,setView,setPortrait,viewer,toast}) {
   const [pending,setPending] = useState(false);
-  const [price,setPrice] = useState(project.price ?? 399);
-  const [stock,setStock] = useState(project.stock ?? 12);
-  const [fitMin,setFitMin] = useState(project.fitMin ?? '');
-  const [fitMax,setFitMax] = useState(project.fitMax ?? '');
-  const [newTag,setNewTag] = useState(project.isNew ?? true);
-  const [catalogOpen,setCatalogOpen] = useState(project.catalogOpen ?? storeId==='main');
-  const [entry,setEntry] = useState('');
-  const [transparent,setTransparent] = useState(project.background==='transparent');
-  const [renderView,setRenderView] = useState('angle');
+  const [transparent,setTransparent] = useState(project.renderSettings?.transparent ?? project.background==='transparent');
+  const [renderView,setRenderView] = useState(project.renderSettings?.view || 'angle');
   const [modelChoice,setModelChoice] = useState('');
   const [portraitBlob,setPortraitBlob] = useState(null);
-  const portraitCache=useRef('');
-  const readyToVerify = results.filter(r=>r.key!=='local').every(r=>r.ok)&&project.drawingSource?.trim();
-  useEffect(()=>{setPrice(project.price??399);setStock(project.stock??12);setFitMin(project.fitMin??'');setFitMax(project.fitMax??'');setEntry('');setPending(false);},[project.id]);
-  useEffect(()=>()=>{
-    if (portraitCache.current) URL.revokeObjectURL(portraitCache.current);
-  },[]);
-  const active=useRef(true);
-  useEffect(()=>{active.current=true;return ()=>{active.current=false;};},[]);
+  const portraitCache = useRef('');
+  const active = useRef(true);
+  useEffect(()=>{active.current=true;return ()=>{
+    active.current=false;
+    if(portraitCache.current) URL.revokeObjectURL(portraitCache.current);
+    setPortrait(null);
+  };},[]);
 
   function resetPortrait() {
     setPortrait(null);
     setPortraitBlob(null);
-    if (portraitCache.current) URL.revokeObjectURL(portraitCache.current);
+    if(portraitCache.current) URL.revokeObjectURL(portraitCache.current);
     portraitCache.current='';
   }
-
+  function settings(patch) {
+    update(p=>({renderSettings:{...p.renderSettings,view:renderView,transparent,...patch}}));
+  }
   async function automaticBackground() {
     resetPortrait();
     try {
-      const color = await recommendBackground(cover?.url,project.appearance?.frame);
-      update({background:color});
+      const color=await recommendBackground(cover?.url,project.appearance?.frame);
+      if(!active.current) return;
+      update(p=>({background:color,renderSettings:{...p.renderSettings,transparent:false}}));
       setTransparent(false);
     } catch(error) {toast(error.message);}
   }
   async function previewPortrait(choice) {
-    if (!viewer.current) {setMode('3d');return toast('请稍候，模型打开后再预览。');}
+    if(!viewer.current) {setMode('3d');return toast('请稍候，模型打开后再预览。');}
     setPending(true);
     resetPortrait();
     try {
       const blob=await viewer.current.capture('front',true);
       const {portraitRender}=await import('./studio-portrait.js');
-      const source={id:choice[0],label:choice[1],url:choice[2]};
-      const result=await portraitRender(source,project,blob,transparent?'transparent':project.background);
-      if (!active.current) return;
+      const result=await portraitRender({id:choice[0],label:choice[1],url:choice[2]},project,blob,transparent?'transparent':project.background);
+      if(!active.current) return;
       portraitCache.current=URL.createObjectURL(result);
       setPortraitBlob(result);
       setPortrait(portraitCache.current);
       setModelChoice(choice[0]);
-    } catch(error){toast(error.message);}
-    finally{if(active.current)setPending(false);}
+    } catch(error) {if(active.current)toast(error.message);}
+    finally {if(active.current)setPending(false);}
   }
-
   async function capture(action) {
     if(!viewer.current) {setMode('3d');return toast('请稍候，模型打开后再出图。');}
     setPending(true);
     try {
-      const key = portraitBlob ? 'portrait-'+modelChoice : renderView;
-      const blob = portraitBlob || await viewer.current.capture(renderView,transparent);
-      const name = project.sku+'-'+key+(transparent?'-transparent':'')+'.png';
-      if (action==='download') download(blob,name);
+      const key=portraitBlob?'portrait-'+modelChoice:renderView;
+      const blob=portraitBlob || await viewer.current.capture(renderView,transparent);
+      if(!active.current) return;
+      const name=project.sku+'-'+key+(transparent?'-transparent':'')+'.png';
+      if(action==='download') download(blob,name);
       else {
-        const result = await uploadFile(new File([blob],name,{type:'image/png'}));
-        update(p=>({renders:{...p.renders,[key]:result.url}}));
-        toast('渲染图已保存到当前草稿');
+        const result=await uploadFile(new File([blob],name,{type:'image/png'}));
+        if(!active.current) return;
+        update(p=>({renders:{...p.renders,[key]:result.url},renderSettings:{...p.renderSettings,view:renderView,transparent},
+          renderSnapshots:{...p.renderSnapshots,[key]:{url:result.url,background:project.background,appearance:project.appearance,
+            parts:project.replacement,parameters:project.parameters,model:project.model,view:renderView,transparent,lighting:'studio-v1',createdAt:new Date().toISOString()}}}));
+        toast('渲染图已保存，可进入发布环节');
       }
-    } catch(error){toast(error.message);}
-    finally{if(active.current)setPending(false);}
+    } catch(error) {if(active.current)toast(error.message);}
+    finally {if(active.current)setPending(false);}
   }
+  const hasModel=!!(project.model || project.parameters);
+  return <>
+    <div className="section-title">单品出图</div>
+    {!hasModel&&<p className="panel-note">先在建模环节导入或生成眼镜模型，再选择角度出图。</p>}
+    <label>出图角度<select value={renderView} onChange={e=>{setRenderView(e.target.value);settings({view:e.target.value});setView(e.target.value);setMode('3d');resetPortrait();}}>{standardRenderViews.map(k=><option value={k} key={k}>{viewLabels[k]}</option>)}</select></label>
+    <details className="workspace-details" open><summary>背景与透明 PNG</summary>
+      <div className="small-action-row wrap"><button className="button light" disabled={pending || !cover} onClick={automaticBackground}>按商品颜色推荐</button><button className="button light" disabled={pending} onClick={()=>{resetPortrait();update({background:'transparent'});setTransparent(true);settings({transparent:true});}}>透明背景</button></div>
+      <label>纯色背景<input type="color" value={project.background==='transparent'?'#ffffff':project.background||'#e8ecdf'} onChange={e=>{resetPortrait();update({background:e.target.value});setTransparent(false);settings({transparent:false});}}/></label>
+      <label className="checkbox"><input type="checkbox" checked={transparent} onChange={e=>{resetPortrait();setTransparent(e.target.checked);settings({transparent:e.target.checked});}}/>导出透明 PNG</label>
+    </details>
+    <details className="workspace-details"><summary>模特试戴</summary>
+      <div className="studio-portrait-options">{portraitOptions.map(choice=><button key={choice[0]} type="button" className="button light" disabled={pending || !hasModel} aria-pressed={!!portraitBlob&&modelChoice===choice[0]} onClick={()=>previewPortrait(choice)}><img src={choice[2]} alt=""/>{choice[1]}</button>)}</div>
+      {portraitBlob&&<button className="button light full" onClick={resetPortrait}>返回单品 3D</button>}
+    </details>
+    <div className="small-action-row wrap"><button className="button light" disabled={pending || !hasModel} onClick={()=>capture('download')}><ArrowDownToLine size={15}/>下载高清图</button><button className="button button-primary" disabled={pending || !hasModel} onClick={()=>capture('save')}><Image size={15}/>{pending?'正在出图…':'保存渲染图'}</button></div>
+    <details className="workspace-details" open><summary>已保存渲染图</summary>
+      {Object.keys(project.renders || {}).length?<div className="render-gallery">{Object.entries(project.renders).map(([key,url])=><a key={key} href={url} target="_blank" rel="noreferrer"><img src={url} alt={viewLabels[key] || key.replace('portrait-','模特 · ')}/><span>{viewLabels[key] || key.replace('portrait-','模特 · ')}</span></a>)}</div>:<p className="muted">选择角度后保存渲染图，发布时会使用这些图片。</p>}
+    </details>
+  </>;
+}
+
+export function PublishPanel({project,cover,results,update,storeId,setMode,viewer,toast}) {
+  const [pending,setPending]=useState(false);
+  const [entry,setEntry]=useState('');
+  const active=useRef(true);
+  useEffect(()=>{active.current=true;return ()=>{active.current=false;};},[]);
+  const readyToVerify=results.filter(r=>r.key!=='local').every(r=>r.ok)&&project.drawingSource?.trim();
+  const price=project.price ?? 399;
+  const stock=project.stock ?? 12;
+  const fitMin=project.fitMin ?? '';
+  const fitMax=project.fitMax ?? '';
+  const newTag=project.isNew ?? true;
+  const catalogOpen=project.catalogOpen ?? storeId==='main';
   async function publish() {
-    if (!cover || !(project.model || project.parameters)) return toast('确认版本前请添加主图与模型。');
-    if (!Number.isFinite(+price) || +price<=0 || !Number.isInteger(+stock) || +stock<0) return toast('请核对价格和库存。');
-    if ((fitMin || fitMax) && (!(+fitMin > 0) || !(+fitMax >= +fitMin))) return toast('请同时填写有效的面宽区间。');
+    if(!cover || !(project.model || project.parameters)) return toast('确认版本前请添加主图与模型。');
+    if(!Number.isFinite(+price) || +price<=0 || !Number.isInteger(+stock) || +stock<0) return toast('请核对价格和库存。');
+    if((fitMin || fitMax) && (!(+fitMin>0) || !(+fitMax>=+fitMin))) return toast('请同时填写有效的面宽区间。');
     setPending(true);
     setEntry('');
     try {
-      let model = project.model;
-      const modelAsset = project.assets.find(asset=>asset.url===project.model);
-      const altered = project.parameters || project.appearance || project.replacement || modelAsset?.bundled;
-      if (altered) {
-        if (!viewer.current) {setMode('3d');throw new Error('请等待 3D 打开后重新确认。');}
-        const blob = await viewer.current.exportModel();
-        model = (await uploadFile(new File([blob],project.sku+'.glb',{type:'model/gltf-binary'}))).url;
+      let model=project.model;
+      const modelAsset=project.assets.find(asset=>asset.url===project.model);
+      const altered=project.parameters || project.appearance || project.replacement || modelAsset?.bundled;
+      if(altered) {
+        if(!viewer.current) {setMode('3d');throw new Error('请等待 3D 打开后重新确认。');}
+        const blob=await viewer.current.exportModel();
+        if(!active.current) return;
+        model=(await uploadFile(new File([blob],project.sku+'.glb',{type:'model/gltf-binary'}))).url;
       }
-      const images = standardRenderViews.map(view=>({view,url:project.renders?.[view] || project.assets.find(a=>a.kind==='image'&&a.view===view)?.url})).filter(image=>image.url);
+      if(!active.current) return;
+      const productImage=asset=>{
+        if(!asset) return null;
+        const subject=project.subjects?.[asset.id];
+        return subject?.sourceUrl===asset.url?subject.url:asset.url;
+      };
+      const images=standardRenderViews.map(view=>({view,url:project.renders?.[view] || productImage(project.assets.find(a=>a.kind==='image'&&a.view===view))})).filter(image=>image.url);
       for(const [key,label] of portraitOptions) {
         if(project.renders?.['portrait-'+key]) images.push({view:label,url:project.renders['portrait-'+key]});
       }
-      const dimensions = Object.fromEntries(results.filter(r=>r.nominal!==''&&r.nominal!=null).map(r => [r.key,+r.nominal]));
-      const payload = {storeId,sku:project.sku,name:project.name,color:project.color || '默认款色',category:project.category,
+      const dimensions=Object.fromEntries(results.filter(r=>r.nominal!==''&&r.nominal!=null).map(r=>[r.key,+r.nominal]));
+      const payload={storeId,sku:project.sku,name:project.name,color:project.color || '默认款色',category:project.category,
         price:+price,stock:+stock,isNew:newTag,catalogOpen,fitMin:fitMin?+fitMin:null,fitMax:fitMax?+fitMax:null,fitPenalty:3,dimensions,
-        verified:!!readyToVerify,cover:project.renders?.angle||cover.url,model,images,modelMap:altered?null:project.modelMap,
+        verified:!!readyToVerify,cover:project.renders?.angle || productImage(cover),model,images,modelMap:altered?null:project.modelMap,
         modelPreview:altered?null:project.modelPreview || null,
-        snapshot:{background:project.background,appearance:project.appearance,parts:project.replacement,view:renderView,portraits:portraitOptions.filter(([key])=>project.renders?.['portrait-'+key]).map(([key])=>key),lighting:'studio-v1',dimensions:results,source:project.drawingSource,revision:project.revision,photoModel:!!project.parameters,
+        snapshot:{background:project.background,appearance:project.appearance,parts:project.replacement,view:project.renderSettings?.view || 'angle',
+          portraits:portraitOptions.filter(([key])=>project.renders?.['portrait-'+key]).map(([key])=>key),lighting:'studio-v1',dimensions:results,
+          source:project.drawingSource,revision:project.revision,photoModel:!!project.parameters,modelProvenance:project.modelProvenance || null,
+          renderSettings:project.renderSettings || null,renderSnapshots:project.renderSnapshots || null,
           photoMeasurements:project.photoMeasurements || null,gridCalibrations:project.gridCalibrations || null}};
-      const listing = await api('/manage/sku?storeId='+encodeURIComponent(storeId));
-      const existing = listing.skus?.find(s=>s.sku===project.sku);
-      const skuId = project.skuId || existing?.id;
-      const saved = await api('/manage/sku'+(skuId?'/'+skuId:''),skuId?'PUT':'POST',payload);
-      const savedId = saved.sku?.id || saved.id || skuId;
-      if (!savedId) throw new Error('SKU 服务未返回款式编号');
-      const confirmed = await api('/manage/sku/'+savedId+'/confirm','POST',{});
-      const versionId = confirmed.version?.id || confirmed.id;
-      const published = await api('/manage/versions/'+versionId+'/publish','POST',{channels:['site']});
-      if (!published.release) throw new Error('版本已确认，独立站任务请到门店查看。');
+      const listing=await api('/manage/sku?storeId='+encodeURIComponent(storeId));
+      if(!active.current) return;
+      const existing=listing.skus?.find(s=>s.sku===project.sku);
+      const skuId=project.skuId || existing?.id;
+      const saved=await api('/manage/sku'+(skuId?'/'+skuId:''),skuId?'PUT':'POST',payload);
+      const savedId=saved.sku?.id || saved.id || skuId;
+      if(!savedId) throw new Error('SKU 服务未返回款式编号');
+      const confirmed=await api('/manage/sku/'+savedId+'/confirm','POST',{});
+      const versionId=confirmed.version?.id || confirmed.id;
+      const published=await api('/manage/versions/'+versionId+'/publish','POST',{channels:['site']});
+      if(!published.release) throw new Error('版本已确认，独立站任务请到门店查看。');
+      if(!active.current) return;
       update({release:published.release,skuId:savedId,price:+price,stock:+stock,fitMin,fitMax,isNew:newTag,catalogOpen});
       toast('独立站商品版本已发布');
-    } catch(error){setEntry(error.message);toast(error.message);}
-    finally{if(active.current)setPending(false);}
+    } catch(error) {if(active.current){setEntry(error.message);toast(error.message);}}
+    finally {if(active.current)setPending(false);}
   }
   return <>
-    <div className="section-title">出图设置</div>
-    <label>出图角度<select value={renderView} onChange={e=>{setRenderView(e.target.value);setView(e.target.value);setMode('3d');resetPortrait();}}>{standardRenderViews.map(k=><option value={k} key={k}>{viewLabels[k]}</option>)}</select></label>
-    <details className="workspace-details"><summary>背景与透明 PNG</summary>
-      <div className="small-action-row wrap"><button className="button light" disabled={pending || !cover} onClick={automaticBackground}>按商品颜色推荐</button><button className="button light" disabled={pending} onClick={()=>{resetPortrait();update({background:'transparent'});setTransparent(true);}}>透明背景</button></div>
-      <label>纯色背景<input type="color" value={project.background==='transparent'?'#ffffff':project.background||'#e8ecdf'} onChange={e=>{resetPortrait();update({background:e.target.value});setTransparent(false);}}/></label>
-      <label className="checkbox"><input type="checkbox" checked={transparent} onChange={e=>{resetPortrait();setTransparent(e.target.checked);}}/>导出透明 PNG</label>
-    </details>
-    <details className="workspace-details"><summary>模特试戴</summary>
-      <p className="muted">按当前 3D 镜框合成正面或斜视演示图。</p>
-      <div className="studio-portrait-options">{portraitOptions.map(choice=><button key={choice[0]} type="button" className="button light" disabled={pending} aria-pressed={!!portraitBlob&&modelChoice===choice[0]} onClick={()=>previewPortrait(choice)}><img src={choice[2]} alt=""/>{choice[1]}</button>)}</div>
-      {portraitBlob&&<button className="button light full" onClick={resetPortrait}>返回单品 3D</button>}
-    </details>
-    <div className="small-action-row wrap"><button className="button light" disabled={pending} onClick={()=>capture('download')}><ArrowDownToLine size={15}/>下载高清图</button><button className="button light" disabled={pending} onClick={()=>capture('save')}><Image size={15}/>保存到版本</button></div>
-    <details className="workspace-details"><summary>发布资料与适配尺寸</summary>
-    <div className="form-grid"><label>售价（元）<input type="number" min="1" step=".01" value={price} onChange={e=>setPrice(e.target.value)}/></label><label>可售库存<input type="number" min="0" step="1" value={stock} onChange={e=>setStock(e.target.value)}/></label><label>目标面宽下限<input type="number" min="50" value={fitMin} onChange={e=>setFitMin(e.target.value)}/></label><label>目标面宽上限<input type="number" min="50" value={fitMax} onChange={e=>setFitMax(e.target.value)}/></label></div>
-    <label className="checkbox"><input type="checkbox" checked={newTag} onChange={e=>setNewTag(e.target.checked)}/>显示新品标签</label>
-    <label className="checkbox"><input type="checkbox" checked={catalogOpen} onChange={e=>setCatalogOpen(e.target.checked)}/>向下级开放选品</label>
-    </details>
+    <div className="section-title">发布资料</div>
+    <div className="form-grid"><label>售价（元）<input type="number" min="1" step=".01" value={price} onChange={e=>update({price:e.target.value})}/></label><label>可售库存<input type="number" min="0" step="1" value={stock} onChange={e=>update({stock:e.target.value})}/></label><label>目标面宽下限<input type="number" min="50" value={fitMin} onChange={e=>update({fitMin:e.target.value})}/></label><label>目标面宽上限<input type="number" min="50" value={fitMax} onChange={e=>update({fitMax:e.target.value})}/></label></div>
+    <label className="checkbox"><input type="checkbox" checked={newTag} onChange={e=>update({isNew:e.target.checked})}/>显示新品标签</label>
+    <label className="checkbox"><input type="checkbox" checked={catalogOpen} onChange={e=>update({catalogOpen:e.target.checked})}/>向下级开放选品</label>
+    <div className="section-title">版本检查</div>
+    <p className="panel-note">{project.model || project.parameters?'眼镜模型已准备。':'请先导入或生成眼镜模型。'} 已保存 {Object.keys(project.renders || {}).length} 张渲染图。</p>
     <p className="panel-note">{readyToVerify?'所需尺寸已核验。':'本版本将显示「展示规格待核验」。'}</p>
-    <button className="button button-primary full" disabled={pending} onClick={publish}><QrCode size={16}/>{pending?'正在处理…':'确认并发布独立站'}</button>
-    {entry&&<p className="panel-note">{entry}</p>}
-    {project.release && <div className="release-box">
+    <button className="button button-primary full" disabled={pending} onClick={publish}><QrCode size={16}/>{pending?'正在发布…':'确认版本并发布独立站'}</button>
+    {entry&&<p className="panel-note" role="alert">{entry}</p>}
+    {project.release&&<div className="release-box">
       {project.release.qrUrl&&<img src={project.release.qrUrl} alt="扫码打开版本"/>}
       <a href={project.release.url} target="_blank" rel="noreferrer"><ExternalLink size={14}/>查看发布页</a>
       {project.release.qrUrl&&<a href={project.release.qrUrl} download={project.sku+'-qr.png'}><ArrowDownToLine size={14}/>二维码 PNG</a>}
       {project.release.zipUrl&&<a href={project.release.zipUrl} download><ArrowDownToLine size={14}/>下载商品 ZIP</a>}
     </div>}
+    <p className="muted">发布后可在多级门店管理渠道任务和库存。</p>
   </>;
 }

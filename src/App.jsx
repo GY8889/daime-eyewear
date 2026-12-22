@@ -2,18 +2,21 @@ import React, {useEffect,useRef,useState,lazy,Suspense} from 'react';
 import {Aperture, Archive, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, Box, Check, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, CloudUpload, Expand, Focus, Glasses, House, Image, Images, LayoutGrid, ListChecks, Menu, Plus, QrCode, RotateCcw, ScanLine, Sparkles, Store, Upload, X} from 'lucide-react';
 import {api, uploadFile, makeId} from './api.js';
 import {captureProjects,defaultProjects,dimensionFields,exampleDrawings,identifyFile,inspection,parts,timeText,viewLabels} from './project.js';
-import {BuildingPanel,CalibrationPanel,PhotoPanel,RenderPanel} from './Panels.jsx';
+import {BuildingPanel,CalibrationPanel,PhotoPanel,PublishPanel,RenderPanel} from './Panels.jsx';
 import {editReference,pdfPage,referenceFor,ReferenceImage,ReferenceLayers} from './ReferenceLayers.jsx';
-import {enhance} from './photo.js';
+import {asBlob,enhance} from './photo.js';
+import SubjectEditor from './SubjectEditor.jsx';
+import {extractSubject,subjectFor} from './subject-photo.js';
 
 const ModelViewer = lazy(() => import('./ModelViewer.jsx'));
 const StoreAdmin = lazy(() => import('./StoreAdmin.jsx'));
 const stages = [
   {name:'素材', icon:Images, sub:'导入与归类'},
   {name:'修图', icon:Sparkles, sub:'美化与对齐'},
-  {name:'建模', icon:Box, sub:'主体与补件'},
   {name:'校验', icon:ListChecks, sub:'尺寸与检查'},
-  {name:'渲染发布', icon:QrCode, sub:'出图与扫码'},
+  {name:'建模', icon:Box, sub:'主体与补件'},
+  {name:'渲染', icon:Aperture, sub:'视角与出图'},
+  {name:'发布', icon:QrCode, sub:'确认与扫码'},
 ];
 const materialViews = ['angle','front','side','detail','cad'];
 const threeViews = ['front','angle','side','detail','top'];
@@ -21,13 +24,13 @@ const required = [['front','正面'],['angle','45° 斜视'],['side','侧面']];
 const tabs = ['全部','照片','图纸','3D'];
 const getKind = a => a.kind === 'model' ? '3D' : ['cad','grid'].includes(a.view) || ['pdf','archive'].includes(a.kind) ? '图纸' : '照片';
 const inputAccept = '.jpg,.jpeg,.png,.webp,.pdf,.glb,.gltf,.bin,.dwg,.cdr,.step,.stp,.fbx';
-const fitText = { '素材': '素材编辑', '修图': '修图与对齐', '建模': '建模与补件', '校验': '尺寸与测点', '渲染发布': '渲染与发布' };
+const fitText = { '素材': '素材编辑', '修图': '修图与对齐', '建模': '建模与补件', '校验': '尺寸与测点', '渲染': '渲染出图', '发布': '确认与发布' };
 
 function Help({close}) {
   return <div className="modal-backdrop" onClick={close}><section className="dialog" role="dialog" aria-modal="true" aria-label="工作台帮助" onClick={e=>e.stopPropagation()}>
     <div className="dialog-heading"><h2>工作台帮助</h2><button className="icon-button" aria-label="关闭" onClick={close}><X size={19}/></button></div>
     <p>从左侧添加同款照片和工程文件。每份素材可单独选择视角和部件，编辑原图时可另存变体。</p>
-    <p>建模完成后，校验页面录入图纸标称、单位、测点和容差。渲染后确认商品版本，前往门店查看 SKU 和任务。</p>
+    <p>先在校验页面核对图纸标称、单位与测点，再进入建模生成和复测模型。渲染页面制作商品图片，发布页面确认版本并生成二维码。</p>
     <p>本地使用示例门店。店铺公开访问、微信扫码和支付等状态以当前环境为准。</p>
   </section></div>;
 }
@@ -40,6 +43,9 @@ export default function App() {
   const [selected,setSelected] = useState('sun-cover');
   const [filter,setFilter] = useState('全部');
   const [assetMenu,setAssetMenu] = useState(false);
+  const [materialsOpen,setMaterialsOpen] = useState(true);
+  const [showOriginal,setShowOriginal] = useState(false);
+  const [subjectSignal,setSubjectSignal] = useState(0);
   const [projectMenu,setProjectMenu] = useState(false);
   const [mode,setMode] = useState('photo');
   const [threeView,setThreeView] = useState('angle');
@@ -170,6 +176,8 @@ export default function App() {
   const cover = project.assets.find(a=>a.main) || project.assets.find(a=>a.kind==='image'&&a.view==='angle');
   const imageList = project.assets.filter(a=>a.kind==='image');
   const displayedImage = asset?.kind === 'image' ? asset : cover;
+  const subject = displayedImage ? subjectFor(project,displayedImage) : null;
+  const subjectEligible = displayedImage?.kind==='image' && !['cad','grid'].includes(displayedImage.view) && !displayedImage.referenceOnly;
   const referenceSource = asset?.kind==='archive' ? null : asset?.kind==='pdf' ? asset : displayedImage;
   const photo = stage===1 && referenceSource?.kind==='image' ? project.photoEdits?.[referenceSource.id] : null;
   const shownPhoto = photo && ((photoPreview?.id===referenceSource.id && photoPreview.at===photo.at && photoPreview.url) || photo.preview);
@@ -181,9 +189,14 @@ export default function App() {
   const usePortrait = stage===4 && !!portrait;
   const results = inspection(project);
   const okCount = results.filter(r=>r.ok).length;
-  const activePicture = asset?.kind === 'pdf' ? pdf?.url : displayedImage?.url;
+  const originalVisible = showOriginal || align || pinMode || traceMode || showCompare;
+  const activePicture = asset?.kind === 'pdf' ? pdf?.url : subjectEligible && !originalVisible ? subject?.url : displayedImage?.url;
   const missing = required.filter(([key])=>!project.assets.some(a=>a.view===key || (key==='side'&&['left','right'].includes(a.view))));
   const sceneParams = project.modelKind==='photo' ? project.parameters : null;
+  const hasModel = !!(project.model || sceneParams);
+  const subjectBounds = subject?.bounds;
+  const subjectFrame = Array.isArray(subjectBounds) && subjectBounds.length===4 && subjectBounds.every(Number.isFinite) && subjectBounds[2]>0 && subjectBounds[3]>0 && subject.imageWidth>0 && subject.imageHeight>0
+    ? [subjectBounds[0]*subject.imageWidth,subjectBounds[1]*subject.imageHeight,subjectBounds[2]*subject.imageWidth,subjectBounds[3]*subject.imageHeight] : null;
 
   useEffect(()=>{
     if (!photo?.params || shownPhoto) return;
@@ -242,6 +255,9 @@ export default function App() {
     setProjectId(p.id);
     setSelected(p.assets.find(a=>a.main)?.id || p.assets[0]?.id || '');
     setStage(0);
+    setMaterialsOpen(true);
+    setShowOriginal(false);
+    setSubjectSignal(0);
     setPortrait(null);
     setMode('photo');
     setProjectMenu(false);
@@ -266,10 +282,13 @@ export default function App() {
   function addExample(example) {
     if (!projects.some(p=>p.id===example.id)) setProjects(items=>[...items,example]);
     selectProject(projects.find(p=>p.id===example.id)||example);
-    setStage(3);
+    setStage(2);
+    setMaterialsOpen(false);
   }
   function openStep(next) {
     setStage(next);
+    setMaterialsOpen(next===0);
+    setShowOriginal(false);
     setAlign(false);
     setTraceMode(false);
     setMeasure(null);
@@ -278,6 +297,7 @@ export default function App() {
     if (next===4) setPortrait(null);
     if (next===0 || next===1) setMode('photo');
     else if (project.model || project.parameters) setMode('3d');
+    else setMode('photo');
   }
   function selectAsset(a) {
     setSelected(a.id);
@@ -285,6 +305,8 @@ export default function App() {
     setPan({x:0,y:0});
     setPinMode(false);
     setShowCompare(false);
+    setShowOriginal(false);
+    setSubjectSignal(0);
     if (a.kind==='model' && a.part) {
       setMode('3d');
       setToast('局部模型可在「建模 → 节点与配件」预览和更换');
@@ -338,6 +360,7 @@ export default function App() {
     setBusy(true);
     const errors = [];
     const added = [];
+    const extractedSubjects = {};
     const batch = [...items];
     try {
       for (const raw of batch) {
@@ -354,6 +377,17 @@ export default function App() {
           const next = {id:makeId(),name:upload.name || file.name,url:upload.url,size:upload.size || file.size,kind:type.kind,view:old?.view || view,part:old?.part || '',color:old?.color || project.color,main:!!old?.main,prior:old?.url || null};
           if(type.ext==='gltf') { next.bundled = true; next.prior = (await uploadFile(raw)).url; }
           added.push(next);
+          if(next.kind==='image' && !['cad','grid'].includes(next.view)) {
+            try {
+              const extracted=await extractSubject(next.url,{maxSize:1800});
+              if(extracted.visibleFraction>.96) throw new Error('背景较复杂，请框选眼镜后修正');
+              const blob=await asBlob(extracted.canvas);
+              const file=await uploadFile(new File([blob],next.name.replace(/\.[^.]+$/,'')+'-眼镜主体.png',{type:'image/png'}));
+              extractedSubjects[replacementId || next.id]={sourceUrl:next.url,url:file.url,bounds:extracted.bounds,
+                imageWidth:extracted.imageWidth,imageHeight:extracted.imageHeight,region:extracted.region,tolerance:extracted.tolerance,
+                methodVersion:extracted.methodVersion,reviewed:false,createdAt:new Date().toISOString()};
+            } catch(error) {errors.push(next.name+' 主体需手动修正');}
+          }
         } catch (error) { errors.push(raw.name+' '+error.message); }
         if (replacementId) break;
       }
@@ -365,8 +399,13 @@ export default function App() {
           const assets = replacementId ? p.assets.map(a=>a.id===replacementId ? {...added[0],id:replacementId} : a) : [...p.assets,...added];
           const edits = {...p.photoEdits};
           if (replacementId) delete edits[replacementId];
+          const subjects={...p.subjects};
+          if(replacementId) delete subjects[replacementId];
+          Object.assign(subjects,extractedSubjects);
+          const sourceReplaced=replacementId && p.modelProvenance?.sourceId===replacementId;
+          const staleModel=sourceReplaced?{parameters:null,model:null,modelProvenance:null,photoModelDraft:null,measured:{},pointNotes:{},renders:{},renderSnapshots:{}}:{};
           const model = added.find(a=>a.kind==='model');
-          return model ? {assets,photoEdits:edits,model:model.url,modelKind:'import',parameters:null,measured:{},pointNotes:{},modelMap:null,modelPreview:null,unit:''} : {assets,photoEdits:edits};
+          return model ? {assets,subjects,photoEdits:edits,model:model.url,modelKind:'import',parameters:null,modelProvenance:null,measured:{},pointNotes:{},modelMap:null,modelPreview:null,unit:'',renders:{},renderSnapshots:{}} : {assets,subjects,photoEdits:edits,...staleModel};
         });
         setSelected(replacementId || added[0].id);
         setMode(added[0].kind==='model' ? '3d' : 'photo');
@@ -431,6 +470,25 @@ export default function App() {
   }
 
   const setPhotoMode = () => {setMode('photo');if(asset?.kind==='model')setSelected(cover?.id || '');};
+  function editSubject() {
+    openStep(1);
+    setMode('photo');
+    setSubjectSignal(value=>value+1);
+  }
+  function subjectApplied() {
+    setMode('photo');
+    setShowCompare(false);
+    setShowOriginal(false);
+    setAlign(false);
+  }
+  function toggleOriginal() {
+    if (!originalVisible) return setShowOriginal(true);
+    setShowOriginal(false);
+    setShowCompare(false);
+    setAlign(false);
+    setPinMode(false);
+    setTraceMode(false);
+  }
   const photoSurfaceStyle = {transform:'translate('+pan.x+'px,'+pan.y+'px) scale('+zoom/100+')'};
   const popupTitle = project.name + ' / ' + (asset ? viewLabels[asset.view] || asset.view : '主图');
   const showStagePhoto = displayedImage && (asset?.kind!=='archive');
@@ -439,13 +497,17 @@ export default function App() {
   const canvas = <div className={'work-canvas '+(mode==='3d'&&!usePortrait?'canvas-three':'')+(traceMode||pinMode||measure?' canvas-picking':'')+(referenceLayers.length&&!splitReferences?' canvas-layered':'')} onClick={canvasClick} onPointerDown={e=>{
     if(mode==='photo'&&showCompare&&zoom>100&&!pinMode&&!traceMode){e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX-pan.x,y:e.clientY-pan.y};}
   }} onPointerMove={e=>{if(drag.current)setPan({x:e.clientX-drag.current.x,y:e.clientY-drag.current.y});}} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
-    <div className="canvas-corner-label"><span className="green-dot"/>{usePortrait?'模特试戴预览':mode==='3d'?'3D 场景':align&&referenceLayers.length?(splitReferences?'分图对照':referenceLayers.length+' 层参考素材'):asset?.kind==='pdf'?'PDF 工程图':asset?.view==='cad'?'工程图纸':traceMode?'按顺序点选镜片开口':'素材预览'}</div>
-    {mode==='3d' && <div className={usePortrait?'portrait-model-source':'studio-model-source'}><Suspense fallback={<span className="canvas-empty">正在准备 3D…</span>}><ModelViewer key={project.id} ref={viewer} src={project.model} poster={cover?.url} background={project.background} view={threeView} resetSignal={resetSignal} parameters={sceneParams} appearance={project.appearance} replacement={project.replacement} modelMap={project.modelMap} onReady={setReady}/></Suspense></div>}
+    <div className="canvas-corner-label"><span className="green-dot"/>{usePortrait?'模特试戴预览':mode==='3d'?'3D 场景':align&&referenceLayers.length?(splitReferences?'分图对照':referenceLayers.length+' 层参考素材'):asset?.kind==='pdf'?'PDF 工程图':['cad','grid'].includes(asset?.view)?'工程参考':traceMode?'按顺序点选镜片开口':subjectEligible&&!originalVisible?'眼镜主体':'原图编辑'}</div>
+    {mode==='3d' && hasModel && <div className={usePortrait?'portrait-model-source':'studio-model-source'}><Suspense fallback={<span className="canvas-empty">正在准备 3D…</span>}><ModelViewer key={project.id} ref={viewer} src={project.model} poster={subject?.url} background={project.background} view={threeView} resetSignal={resetSignal} parameters={sceneParams} appearance={project.appearance} replacement={project.replacement} modelMap={project.modelMap} onReady={setReady}/></Suspense></div>}
     {usePortrait ? <img className="studio-portrait" src={portrait} alt="选定模特的试戴渲染"/> : mode==='3d' ? null
       : asset?.kind==='archive' ? <div className="canvas-empty"><Archive size={38}/><strong>工程原文件已归档</strong><span>{stepAvailable&&/\.st(?:e)?p$/i.test(asset.name)?'可生成 STEP 的 GLB 预览。':'补交 PNG、PDF 或 GLB 后可在工作台查看。'}</span><div className="small-action-row"><a className="button" href={asset.url} download={asset.name}><ArrowDownToLine size={15}/>下载原件</a>{stepAvailable&&/\.st(?:e)?p$/i.test(asset.name)&&<button className="button button-primary" disabled={busy} onClick={e=>{e.stopPropagation();convertStep();}}><Box size={15}/>{busy?'转换中…':'转换预览'}</button>}</div></div>
-      : showStagePhoto || asset?.kind==='pdf' ? <div className={'photo-surface '+(displayedImage?.id==='sun-cover'&&stage===0&&!align?'art-hero':'')+(asset?.view==='cad'?' drawing-photo':'')} style={photoSurfaceStyle}>
-        {activePicture ? <img className="canvas-base" style={{zIndex:reference.layers.length+1}} src={displayedImage?.id==='sun-cover'&&stage===0&&!align?'/samples/sun-hero.webp':activePicture} onError={e=>{if(activePicture && e.currentTarget.getAttribute('src')!==activePicture)e.currentTarget.src=activePicture;}} alt={popupTitle}/> : <span>PDF 预览加载中…</span>}
-        {shownPhoto && !align && <img className="comparison-preview" style={{zIndex:reference.layers.length+2,clipPath:showCompare?'inset(0 0 0 '+compare+'%)':undefined}} src={shownPhoto} alt="修图预览"/>}
+      : subjectEligible && !originalVisible && !subject ? <div className="canvas-empty subject-empty"><Glasses size={48}/><strong>提取照片中的眼镜主体</strong><span>去除拍摄背景，原图会保留。</span><div className="small-action-row"><button className="button button-primary" onClick={event=>{event.stopPropagation();editSubject();}}><ScanLine size={15}/>提取眼镜主体</button><button className="button light" onClick={event=>{event.stopPropagation();setShowOriginal(true);}}>查看原图</button></div></div>
+      : showStagePhoto || asset?.kind==='pdf' ? <div className={'photo-surface '+(asset?.view==='cad'?' drawing-photo':'')} style={photoSurfaceStyle}>
+        {subject && !originalVisible && subjectFrame ? <svg className="canvas-base subject-display" viewBox={subjectFrame.join(' ')} role="img" aria-label={popupTitle+'眼镜主体'}>
+          <defs><clipPath id={'subject-'+displayedImage.id}><rect x={subjectFrame[0]} y={subjectFrame[1]} width={subjectFrame[2]} height={subjectFrame[3]}/></clipPath></defs>
+          <image href={subject.url} width={subject.imageWidth} height={subject.imageHeight} clipPath={'url(#subject-'+displayedImage.id+')'}/>
+        </svg> : activePicture ? <img className="canvas-base" style={{zIndex:reference.layers.length+1}} src={activePicture} alt={popupTitle}/> : <span>PDF 预览加载中…</span>}
+        {shownPhoto && !align && originalVisible && <img className="comparison-preview" style={{zIndex:reference.layers.length+2,clipPath:showCompare?'inset(0 0 0 '+compare+'%)':undefined}} src={shownPhoto} alt="修图预览"/>}
         {shownPhoto && showCompare && !align && <span className="comparison-line" style={{zIndex:reference.layers.length+3,left:compare+'%'}}/>}
         {!splitReferences && referenceLayers.map(layer=><ReferenceImage key={layer.id} asset={layer.asset} className="aligned-preview" style={{
           opacity:layer.alpha,mixBlendMode:layer.blend,zIndex:layer.behind?layer.index:reference.layers.length+layer.index+2,
@@ -454,6 +516,7 @@ export default function App() {
         {(pinMode || align) && reference.pins.map(([x,y],i)=><span className="point-pin" key={i} style={{left:(x*100)+'%',top:(y*100)+'%',zIndex:reference.layers.length*2+6}}>{i+1}</span>)}
         {traceMode && tracePoints.map(([x,y],i)=><span className="point-pin" key={i} style={{left:(x*100)+'%',top:((1-y)*100)+'%'}}>{i+1}</span>)}
       </div> : <div className="canvas-empty"><Glasses size={42}/><strong>添加同款商品素材</strong><button className="button" onClick={()=>input.current.click()}><Upload size={15}/>上传文件</button></div>}
+    {mode==='3d' && !hasModel && <div className="canvas-empty"><Box size={42}/><strong>当前款式还没有 3D 模型</strong><button className="button button-primary" onClick={()=>openStep(3)}>进入建模</button></div>}
     {measure && <div className="canvas-note">{measure.title} · 请选择第 {measurementPoints.length+1} 个测点</div>}
     {!usePortrait && <div className="canvas-tools" onClick={e=>e.stopPropagation()}>
       {mode==='photo' && <><button disabled={zoom<=50} aria-label="缩小" onClick={()=>setZoom(n=>Math.max(50,n-25))}>−</button><button className="zoom-value" onClick={()=>{setZoom(100);setPan({x:0,y:0});}}>{zoom}%</button><button disabled={zoom>=225} aria-label="放大" onClick={()=>setZoom(n=>Math.min(225,n+25))}>+</button></>}
@@ -513,17 +576,17 @@ export default function App() {
           <div className="project-switch"><button className="button" onClick={()=>setProjectMenu(n=>!n)}><LayoutGrid size={16}/>切换款式<ChevronDown size={13}/></button>
             {projectMenu && <div className="popover"><strong>工作台款式</strong>{projects.map(p=><button key={p.id} className={p.id===project.id?'selected':''} onClick={()=>selectProject(p)}>{p.name}<small>{p.sku}</small></button>)}<strong>独立图纸演示</strong>{exampleDrawings.map(e=><button key={e.id} onClick={()=>addExample(e)}>{e.name}</button>)}<button onClick={()=>{setProjectMenu(false);setShowNew(true);}}><Plus size={15}/>新建款式</button></div>}
           </div>
-          <button className="button button-primary" onClick={()=>openStep(4)}><QrCode size={17}/>渲染发布</button>
+          <button className="button button-primary" onClick={()=>openStep(4)}><Aperture size={17}/>渲染出图</button>
         </div>
       </div>
       <nav className="step-nav" aria-label="工作台步骤">
         {stages.map(({name,icon:Icon,sub},i)=><button type="button" key={name} className={stage===i?'active':''} onClick={()=>openStep(i)}>
-          <span className="step-icon"><Icon size={18} strokeWidth={1.8}/></span><span className="step-caption"><strong>{name}</strong><small>{sub}</small></span>{i!==4&&<ChevronRight className="step-chevron" size={15}/>}
+          <span className="step-icon"><Icon size={18} strokeWidth={1.8}/></span><span className="step-caption"><strong>{name}</strong><small>{sub}</small></span>{i!==stages.length-1&&<ChevronRight className="step-chevron" size={15}/>}
         </button>)}
       </nav>
-      <div className="studio-columns">
-        <section className="studio-card materials">
-          <header className="panel-header"><span className="panel-icon"><Images size={18}/></span><div><h2>素材库</h2><p>{project.assets.length} 项素材</p></div><button className="icon-button materials-more" title="素材操作" aria-label="素材操作" onClick={()=>setAssetMenu(n=>!n)}><Menu size={18}/></button></header>
+      <div className={'studio-columns'+(!materialsOpen?' materials-hidden':'')}>
+        <section className="studio-card materials" id="workbench-materials" hidden={!materialsOpen}>
+          <header className="panel-header"><span className="panel-icon"><Images size={18}/></span><div><h2>素材库</h2><p>{project.assets.length} 项素材</p></div><button className="icon-button materials-more" title="素材操作" aria-label="素材操作" onClick={()=>setAssetMenu(n=>!n)}><Menu size={18}/></button><button className="icon-button" aria-label="收起素材库" title="收起素材库" onClick={()=>setMaterialsOpen(false)}><X size={16}/></button></header>
           {assetMenu && <div className="asset-menu"><button onClick={()=>{setAssetMenu(false);setShowNew(true);}}><Plus size={15}/>新建款式</button><button onClick={()=>{setAssetMenu(false);input.current.click();}}><Upload size={15}/>上传文件</button></div>}
           <div className="asset-tabs">{tabs.map(t=><button key={t} className={t===filter?'active':''} onClick={()=>setFilter(t)}>{t}</button>)}</div>
           <div className="asset-list">
@@ -543,8 +606,10 @@ export default function App() {
 
         <section className="studio-card central">
           <header className="panel-header canvas-header"><span className="panel-icon"><Focus size={18}/></span><div><h2>主画布</h2><p>{mode==='3d'?'模型与视角':'商品素材'}</p></div>
-            {!usePortrait && <div className="view-toggle"><button className={mode==='photo'?'active':''} onClick={setPhotoMode}><Image size={15}/>照片</button><button className={mode==='3d'?'active':''} onClick={()=>setMode('3d')}><Box size={15}/>3D 模型</button></div>}
+            <button className="button light materials-toggle" aria-controls="workbench-materials" aria-expanded={materialsOpen} onClick={()=>setMaterialsOpen(value=>!value)}><Images size={14}/>{materialsOpen?'收起素材':'展开素材'}</button>
+            {!usePortrait && <div className="view-toggle"><button className={mode==='photo'?'active':''} onClick={setPhotoMode}><Image size={15}/>照片</button><button className={mode==='3d'?'active':''} disabled={!hasModel} onClick={()=>setMode('3d')}><Box size={15}/>3D 模型</button></div>}
           </header>
+          {mode==='photo' && subjectEligible && <div className="subject-canvas-actions"><button className="button light" onClick={editSubject}><ScanLine size={14}/>{subject?'调整主体':'提取眼镜主体'}</button><button className="button light" aria-pressed={originalVisible} onClick={toggleOriginal}>{originalVisible?'查看主体':'查看原图'}</button></div>}
           {expanded ? <div className="modal-backdrop" onClick={()=>setExpanded(false)}><section className="dialog expanded" onClick={e=>e.stopPropagation()}>{canvas}</section></div> : canvas}
           {showCompare && shownPhoto && !align && <div className="compare-slider"><small>原图</small><input type="range" min="0" max="100" value={compare} onChange={e=>setCompare(+e.target.value)} aria-label="原图与修图对比比例"/><small>处理结果</small></div>}
           {splitReferences && <div className="reference-strip" aria-label="分图对照">
@@ -565,6 +630,7 @@ export default function App() {
         <aside className="studio-card inspector">
           <header className="panel-header"><span className="panel-icon">{React.createElement(stages[stage].icon,{size:19})}</span><div><h2>{fitText[stages[stage].name]}</h2><p>{stages[stage].sub}</p></div></header>
           <div className="inspector-body">
+            {(stage===0 || stage===1) && subjectEligible && referenceSource?.kind==='image' && <SubjectEditor key={'subject-'+referenceSource.id} project={project} image={referenceSource} update={update} toast={setToast} openSignal={subjectSignal} onClose={()=>setSubjectSignal(0)} onApplied={subjectApplied}/>}
             {stage===0 && <>
               {asset ? <>
                 <div className="section-title">当前素材</div>
@@ -587,7 +653,7 @@ export default function App() {
                 <p className="panel-note">当前 8 张眼镜照片尚未同拍网格，附件 9 是独立参考图。底盘与镜框的高度差需另行核对。</p>
                 <label>拍摄设备<input value={project.captureProtocol.camera || ''} placeholder="设备型号待录入，当前附件无 EXIF" onChange={e=>update({captureProtocol:{...project.captureProtocol,camera:e.target.value}})}/></label>
                 <p className="muted">照片标识候选 DW5877 · 50–19–148 mm。款号、标称尺寸、盒高和总外宽请在校验时确认。</p>
-                <button className="button light full" onClick={()=>openStep(3)}><ScanLine size={15}/>打开网格校准</button>
+                <button className="button light full" onClick={()=>openStep(2)}><ScanLine size={15}/>打开网格校准</button>
               </details>}
               <div className="media-check">
                 <div className="section-title">素材检查<span>{required.length-missing.length}/{required.length}</span></div>
@@ -602,13 +668,14 @@ export default function App() {
               }}/>}
               {referenceSource && <ReferenceLayers key={'layers-'+referenceSource.id} project={project} source={referenceSource} update={update} shown={align} setShown={setAlign} pinned={pinMode} setPinned={setPinMode} showPhoto={()=>setMode('photo')}/>}
             </>}
-            {stage===2 && <BuildingPanel project={project} update={update} toast={setToast} setMode={setMode} setThreeView={setThreeView} traceMode={traceMode} setTraceMode={setTraceMode} tracePoints={tracePoints} setTracePoints={setTracePoints} selectAsset={selectAsset} viewer={viewer} ready={ready}/>}
-            {stage===3 && <CalibrationPanel project={project} update={update} results={results} ready={ready} toast={setToast} setMode={setMode} measure={measure} setMeasure={setMeasure} setMeasurementPoints={setMeasurementPoints}/>}
-            {stage===4 && <RenderPanel key={project.id} project={project} cover={cover} results={results} update={update} storeId={storeId} setMode={setMode} setView={setThreeView} setPortrait={setPortrait} viewer={viewer} toast={setToast}/>}
+            {stage===2 && <CalibrationPanel project={project} update={update} results={results} ready={ready} toast={setToast} setMode={setMode} measure={measure} setMeasure={setMeasure} setMeasurementPoints={setMeasurementPoints}/>}
+            {stage===3 && <BuildingPanel project={project} activeAssetId={selected} update={update} toast={setToast} setMode={setMode} setThreeView={setThreeView} traceMode={traceMode} setTraceMode={setTraceMode} tracePoints={tracePoints} setTracePoints={setTracePoints} selectAsset={selectAsset} viewer={viewer} ready={ready}/>}
+            {stage===4 && <RenderPanel key={project.id} project={project} cover={cover} results={results} update={update} storeId={storeId} setMode={setMode} setView={setThreeView} setPortrait={setPortrait} viewer={viewer} toast={setToast} onNext={()=>openStep(5)}/>}
+            {stage===5 && <PublishPanel key={project.id} project={project} cover={cover} results={results} update={update} storeId={storeId} setMode={setMode} setView={setThreeView} viewer={viewer} toast={setToast}/>}
           </div>
           <footer className="inspector-footer">
             {stage>0 && <button className="button light" title="上一步" onClick={()=>openStep(stage-1)}><ArrowLeft size={16}/></button>}
-            {stage<4 ? <button className="button button-primary next-button" onClick={()=>openStep(stage+1)}>下一步 · {stages[stage+1].name}<ArrowRight size={17}/></button> : <button className="button button-primary next-button" onClick={()=>tab('store')}>查看门店 SKU<ArrowRight size={17}/></button>}
+            {stage<stages.length-1 ? <button className="button button-primary next-button" onClick={()=>openStep(stage+1)}>下一步 · {stages[stage+1].name}<ArrowRight size={17}/></button> : <button className="button button-primary next-button" onClick={()=>tab('store')}>查看门店 SKU<ArrowRight size={17}/></button>}
           </footer>
         </aside>
       </div>
