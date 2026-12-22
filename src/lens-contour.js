@@ -120,8 +120,13 @@ export async function detectLensContour(url) {
   const pixels = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
   let transparent = 0;
   for (let index = 3; index < pixels.data.length; index += 4) if (pixels.data[index] < 30) transparent++;
-  const alpha = transparent > canvas.width * canvas.height * .03
-    ? Uint8ClampedArray.from({ length: canvas.width * canvas.height }, (_, index) => pixels.data[index * 4 + 3])
-    : backgroundMask(pixels, { tolerance: 24 }).alpha;
+  let alpha;
+  try {
+    alpha = transparent > canvas.width * canvas.height * .03
+      ? Uint8ClampedArray.from({ length: canvas.width * canvas.height }, (_, index) => pixels.data[index * 4 + 3])
+      : backgroundMask(pixels, { tolerance: 24 }).alpha;
+  } catch (error) {
+    throw new Error(error.message + '，也可手动描绘镜片轮廓');
+  }
   return lensContourFromMask(alpha, canvas.width, canvas.height);
 }

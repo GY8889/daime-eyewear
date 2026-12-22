@@ -311,7 +311,7 @@ export default function App() {
       setMode('3d');
       setToast('局部模型可在「建模 → 节点与配件」预览和更换');
     } else if (a.kind==='model') {
-      if (project.model!==a.url) update({model:a.url,modelKind:'import',parameters:null,measured:{},pointNotes:{},modelMap:null,modelPreview:null,unit:''});
+      if (project.model!==a.url) update({model:a.url,modelKind:'import',parameters:null,modelProvenance:null,measured:{},pointNotes:{},modelMap:null,modelPreview:null,unit:'',renders:{},renderSnapshots:{}});
       setMode('3d');
     } else setMode('photo');
   }

@@ -245,7 +245,7 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
       setContourMode(method);
       setContourPoints(points.map(point=>[...point]));
       setParams(model.parameters);
-      update({modelKind:'photo',model:null,...model,unit:'mm',modelMap:null,modelPreview:null,measured:{},pointNotes:{},replacement:null,replacementUndo:null,
+      update({modelKind:'photo',model:null,...model,unit:'mm',modelMap:null,modelPreview:null,measured:{},pointNotes:{},replacement:null,replacementUndo:null,renders:{},renderSnapshots:{},
         photoModelDraft:{sourceId:photo.id,sourceUrl:photo.url,parameters:model.parameters,contourMode:method,contourPoints:points},
       });
       setMode('3d');setThreeView('angle');
@@ -256,7 +256,7 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
     if (!canSwap) return toast('当前网格缺少独立脚套节点，请拆分或生成参数化模型。');
     if (part.kind!=='upload' && part.width > 5) return toast('脚套口径大于 5 mm，干涉待手动核对');
     if (part.kind==='upload' && !localUnit) return toast('请选择局部 GLB 的单位并复核方向。');
-    const patch = {replacement:part,replacementUndo:project.replacement || {none:true}, measured:{},pointNotes:{}};
+    const patch = {replacement:part,replacementUndo:project.replacement || {none:true}, measured:{},pointNotes:{},renders:{},renderSnapshots:{}};
     update(patch);
     setPartChoice(part.id);
     toast(part.kind==='upload'?'正在对位局部模型，请查看场景结果':'配件已替换，受影响的尺寸需重新测量');
@@ -307,7 +307,7 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
       <label>补件类型<select value={autoPart} onChange={e=>setAutoPart(e.target.value)}>{Object.entries(parts).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
       <div className="small-action-row"><button className="button light" onClick={()=>autoPart==='tip' ? install(partsLibrary[0]) : toast('此部件没有唯一兼容匹配，请补交局部模型或尺寸。')}><PackageCheck size={15}/>自动补齐标准件</button></div>
       <label>接点：镜腿末端<select value={partChoice} onChange={e=>setPartChoice(e.target.value)}><option value="">选择脚套</option>{partsLibrary.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label>
-      <div className="small-action-row"><button className="button light" disabled={!selected} onClick={()=>install(selected)}>预览并更换</button><button className="button light" disabled={!undo} onClick={()=>{update({replacement:undo.none?null:undo,replacementUndo:null,measured:{},pointNotes:{}});setPartChoice(undo.none?'':undo.id);}}><Undo2 size={14}/>撤销</button></div>
+      <div className="small-action-row"><button className="button light" disabled={!selected} onClick={()=>install(selected)}>预览并更换</button><button className="button light" disabled={!undo} onClick={()=>{update({replacement:undo.none?null:undo,replacementUndo:null,measured:{},pointNotes:{},renders:{},renderSnapshots:{}});setPartChoice(undo.none?'':undo.id);}}><Undo2 size={14}/>撤销</button></div>
       {project.replacement && <p className="panel-note">来源 {project.replacement.kind==='upload'?'局部 GLB':'本地参数化部件库'} · {project.replacement.name}</p>}
       {ready?.partError && <p className="panel-note" role="alert">{ready.partError}</p>}
       {ready && !ready.partError && project.replacement?.kind==='upload' && <p className="panel-note">局部脚套已对位，等待复测镜腿并检查干涉。</p>}
@@ -325,11 +325,11 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
     </details>
     <details className="workspace-details"><summary>色材与透明度</summary>
       <div className="form-grid color-grid">
-        {[['frame','镜框','#18231b'],['temple','镜腿','#18231b'],['lens','镜片','#a1b3a2']].map(([k,label,color])=><label key={k}>{label}<input type="color" value={appearance[k]||color} onChange={e=>update({appearance:{...appearance,[k]:e.target.value}})}/></label>)}
+        {[['frame','镜框','#18231b'],['temple','镜腿','#18231b'],['lens','镜片','#a1b3a2']].map(([k,label,color])=><label key={k}>{label}<input type="color" value={appearance[k]||color} onChange={e=>update({appearance:{...appearance,[k]:e.target.value},renders:{},renderSnapshots:{}})}/></label>)}
       </div>
-      <Slider label="镜片不透明度" min="0" max="1" step=".01" value={appearance.opacity ?? 1} onChange={v=>update({appearance:{...appearance,opacity:v}})}/>
-      <label className="checkbox"><input type="checkbox" checked={!!appearance.metal} onChange={e=>update({appearance:{...appearance,metal:e.target.checked}})}/>金属镜架材质</label>
-      <button className="button light" onClick={()=>update({appearance:null})}><RotateCcw size={14}/>还原原始材质</button>
+      <Slider label="镜片不透明度" min="0" max="1" step=".01" value={appearance.opacity ?? 1} onChange={v=>update({appearance:{...appearance,opacity:v},renders:{},renderSnapshots:{}})}/>
+      <label className="checkbox"><input type="checkbox" checked={!!appearance.metal} onChange={e=>update({appearance:{...appearance,metal:e.target.checked},renders:{},renderSnapshots:{}})}/>金属镜架材质</label>
+      <button className="button light" onClick={()=>update({appearance:null,renders:{},renderSnapshots:{}})}><RotateCcw size={14}/>还原原始材质</button>
     </details>
     <button className="button light full" disabled={!ready} onClick={()=>viewer.current?.exportModel().then(blob=>download(blob,project.sku+'.glb')).catch(error=>toast(error.message))}><ArrowDownToLine size={15}/>导出 GLB</button>
   </>;
