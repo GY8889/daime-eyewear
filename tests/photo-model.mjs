@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {buildGlasses,generatedMeasurements} from '../src/geometry.js';
-import {createPhotoModel,matchesPhotoModelSource,normalizePhotoContour,photoModelDefaults,photoModelSources} from '../src/photo-model.js';
+import {createPhotoModel,matchesPhotoModelSource,normalizePhotoContour,photoModelDefaults,photoModelSources,previewPhotoModel} from '../src/photo-model.js';
 
 const photo = {id:'user-upload',name:'IMG_202612.jpg',kind:'image',view:'detail',url:'/uploads/user.jpg'};
 const project = {assets:[photo,{id:'grid',kind:'image',view:'grid',referenceOnly:true},{id:'cad',kind:'image',view:'cad'}],nominal:{a:57,b:39.6,dbl:18,temple:140}};
@@ -40,4 +40,10 @@ assert.equal(photoModelDefaults({...project,photoModelDraft:draft},photo).lensWi
 assert.equal(matchesPhotoModelSource(draft,{...photo,url:'/replacement.jpg'}),false);
 assert.equal(photoModelDefaults({...project,photoModelDraft:draft},{...photo,url:'/replacement.jpg'}).lensWidth,57);
 assert.equal(photoModelDefaults({...project,parameters:{...parameters,lensWidth:51},modelKind:'photo'},photo).lensWidth,51);
+const preview = previewPhotoModel(project,photo,{points:outline,lensBounds:[.5,.2,.2,.2],imageWidth:800,imageHeight:600,method:'paired-lens-rim-v2'});
+assert.equal(preview.modelProvenance.dimensionStatus,'pending');
+assert.equal(preview.modelProvenance.dimensionSource,'photo-relative-preview');
+assert.equal(preview.photoModelDraft.sourceUrl,photo.url);
+assert.equal(generated.modelProvenance.dimensionStatus,'confirmed-input');
+assert.throws(()=>previewPhotoModel(project,photo,{points:outline,lensBounds:[0,0,0,.2],imageWidth:800,imageHeight:600}),/比例缺失/);
 console.log('Own-photo selection, confirmed dimensions, source invalidation, contour checks and generated model geometry passed.');

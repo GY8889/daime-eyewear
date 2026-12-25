@@ -1,18 +1,61 @@
-# 戴么眼镜
+# 戴么眼镜一期
 
-产品工作台提供素材录入、修图、尺寸校验、建模、渲染及发布。多级门店提供 SKU、发布记录、推广奖励和订单管理。顾客端提供商品查看、3D、试戴和五图模卡。
+Windows 项目目录为 `D:\桌面\眼镜一`。中文工作台支持素材、修图、校验、建模、渲染与发布。门店管理支持 SKU、发布、推广奖励和订单。顾客页面支持商品视图、试戴、五图模卡和确认购买。
 
-需要 Node.js 24 或更新版本。图像自动处理依赖 Python 3.11、NumPy 和 Pillow。
+## 启动
 
-```sh
+需要 Node.js 24 或更新版本。使用本地图像模型需安装 Python 3.11、NumPy、Pillow。
+
+```powershell
+Set-Location -LiteralPath 'D:\桌面\眼镜一'
 npm ci
 python -m pip install -r requirements.txt
 npm run build
 npm start
 ```
 
-本机默认访问 http://localhost:8787/。开发时可运行 `npm run dev`。按 `.env.example` 配置本地环境。
+从 [首页](http://localhost:8787/) 进入顾客店铺、产品工作台或门店管理。初始示例提供 [总店](http://localhost:8787/shop/main)、[城南门店](http://localhost:8787/shop/branch)、[板材太阳款](http://localhost:8787/p/sun-v1) 和 [金属款](http://localhost:8787/p/metal-v1)。示例门店允许切换角色，付款显示「测试支付」。默认本地数据库为 `data/daimo.sqlite`。上传素材、订单和草稿同属 `data/`，备份时将数据库和对象目录一起迁移。开发可运行 `npm run dev`，Vite 监听 5173，后端监听 8787。
 
-云端部署设置 `NODE_ENV=production`、`DEMO_MODE=0`、`ADMIN_PASSWORD` 和 `PUBLIC_BASE_URL`。使用持久目录保存 `DATA_DIR` 中的数据库和上传素材。支付和外部渠道按实际商户授权配置。
+## 本地配置
 
-GitHub Pages 使用 `gh-pages` 分支作为分享入口，应用和数据库运行在云端。生产密码、分享令牌和上传数据通过私有配置管理。
+将 `.env.example` 复制为 `.env` 后填入实际配置。默认使用随项目提供的轻量图像参数模型。配置 PHOTO_AI_MODEL 和 PHOTO_AI_API_KEY 后可切换为视觉服务。视觉服务失败时手动面板与本地统计校正仍可使用。
+
+需要转换 STEP 时执行 `python -m pip install -r requirements-step.txt`，并设置 STEP_CONVERTER=1。转换得到按标准 glTF 米制的预览。工程原件、来源单位和版次保留在素材库。DWG、CDR、FBX 可归档，补交 PNG、PDF 或 GLB 后可网页查看。PDF 支持选页，glTF 主文件可与引用的 .bin 和图片同批选择。
+
+公共部署需要由店方设置 HTTPS、正式角色和商户网关。二维码根据 PUBLIC_BASE_URL 生成。局域网验收可从手机打开同网段 Windows 主机地址，摄像头与系统分享仍取决于浏览器安全上下文和设备。公开部署之前关闭演示登录和测试支付。正式外部渠道和支付网关协议参见 [联调说明](docs/integrations.md)。
+
+## 验收
+
+- [架构与流程](docs/architecture.md)
+- [素材来源与测点](docs/sources.md)
+- [验收记录](docs/acceptance.md)
+- [顾客端验收](docs/customer-qa.md)
+- [桌面工作台](docs/screenshots/workbench.png)
+- [多图叠放](docs/screenshots/workbench-layers.png)
+- [模特出图](docs/screenshots/workbench-portrait.png)
+- [门店 SKU](docs/screenshots/store-sku.png)
+- [手机门店管理](docs/screenshots/store-polish-mobile.png)
+- [手机商品页](docs/screenshots/customer-mobile.png)
+- [手机试戴](docs/screenshots/tryon-mobile.png)
+- [五图模卡](docs/screenshots/card-mobile.png)
+- [付款结果](docs/screenshots/paid-mobile.png)
+
+
+## 本轮更新
+
+上传清晰正面照片后会尝试生成独立眼镜轮廓的 3D 预览，比例待确认。尺寸确认后可重新生成、导出 GLB、保存透明试戴图。网格同拍资料收录在 DW5877，校准记录可人工确认带入标称尺寸。二维码中的 XINADU-2 使用 Realibox 原始分享查看器，原始 GLB 待来源方提供。
+
+渲染与发布均可保存到所属门店的同一 SKU 草稿，制作更新保留门店价格、库存和既有发布版本。确认发布后顾客端读取该版本的模型、图片和试戴图。
+
+开发说明见 [本轮开发提示词](docs/本轮开发提示词.md)，逐项验证见 [本轮功能验收](docs/本轮功能验收.md)。
+
+```powershell
+node tests/commerce.mjs
+node tests/store-sync.mjs
+node tests/photo-model.mjs
+node tests/lens-contour.mjs
+node tests/subject-photo.mjs
+node tests/grid-calibration.mjs
+node tests/run-browser.mjs fit-browser.mjs customer-browser.mjs store-browser.mjs studio-browser.mjs resource-layer-browser.mjs
+node tests/editor-controls-browser.mjs
+```

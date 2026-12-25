@@ -1,0 +1,106 @@
+{
+  "status": "pass-for-configured-local-features",
+  "scope": "本轮分次实际执行汇总，后续修复按受影响功能重测，云端业务写入为零",
+  "suites": [
+    {
+      "file": "commerce.mjs",
+      "status": "pass"
+    },
+    {
+      "file": "store-sync.mjs",
+      "status": "pass"
+    },
+    {
+      "file": "photo-model.mjs",
+      "status": "pass"
+    },
+    {
+      "file": "lens-contour.mjs",
+      "status": "pass"
+    },
+    {
+      "file": "subject-photo.mjs",
+      "status": "pass"
+    },
+    {
+      "file": "grid-calibration.mjs",
+      "status": "pass"
+    },
+    {
+      "file": "fit-browser.mjs",
+      "status": "pass"
+    },
+    {
+      "file": "customer-browser.mjs",
+      "status": "pass"
+    },
+    {
+      "file": "store-browser.mjs",
+      "status": "pass"
+    },
+    {
+      "file": "studio-browser.mjs",
+      "status": "pass"
+    },
+    {
+      "file": "resource-layer-browser.mjs",
+      "status": "pass"
+    }
+  ],
+  "editorControls": {
+    "status": "pass",
+    "phase": "all",
+    "reports": [
+      "Materials UI passed multi-file selection, true DataTransfer drop, primary image, front/back ordering, color/view/part classification, same-id replacement, original popup and cross-style move.",
+      "Photo UI passed all six common and four advanced sliders, all individual resets, apply, white balance, result-only and comparison, PNG download, preserved-original variant saving, restore and local automatic correction.",
+      "Subject UI passed automatic background removal, ROI selection, erase/keep brushes, undo, restore, source/result view, strength and brush size controls, and reviewed transparent PNG saving with original source retained. Pixel assertions confirm clear surroundings/lenses and preserved frame, with baseplate excluded.",
+      "Real GLB UI passed separate frame/temple/lens colors, transparency, metal setting and original-material restore. Each operation was preceded by a saved render and invalidated that render, then rebuilt the visible WebGL model."
+    ],
+    "errors": [],
+    "scope": "isolated local database and browser UI controls; real grid photo, authorized real GLB and simple mask fixture",
+    "cloudBusinessDataWrites": 0
+  },
+  "resourcesAndLayers": {
+    "status": "pass",
+    "reports": [
+      "All five blend modes, opacity, X/Y/scale/rotation keyboard controls, layer side/order, hide/show, reset/remove, markers and side layout/save passed.",
+      "A real two-page PDF opens and selecting page 2 changes the rendered page.",
+      "Unreadable PDF keeps a visible cause, retry and original-file link; selecting the valid PDF recovers its preview.",
+      "glTF missing binary is rejected. The complete glTF+BIN+PNG group bundles data URIs, skips the auxiliary binary as a separate asset and opens its actual mesh.",
+      {
+        "engineeringInputs": [
+          {
+            "name": "archive-dwg.dwg",
+            "bytes": 488000
+          },
+          {
+            "name": "archive-cdr.cdr",
+            "bytes": 173171
+          },
+          {
+            "name": "archive-stp.stp",
+            "bytes": 7288315
+          },
+          {
+            "name": "archive-fbx.fbx",
+            "bytes": 212544
+          }
+        ],
+        "stepConverter": false,
+        "archivePreviewState": "original download retained; unsupported conversion requests a PNG/PDF/GLB preview"
+      }
+    ],
+    "errors": [],
+    "environment": "isolated local database, desktop Chromium through Edge",
+    "cloudBusinessDataWrites": 0
+  },
+  "externalConditions": {
+    "realibox": "原分享入口可访问，站内iframe尚未通过；本地编辑需要GLB",
+    "stepConverter": "未配置，归档与关闭状态已测",
+    "payment": "本地测试支付通过；线上真实支付尚未配置",
+    "channels": "独立站本地真实发布通过；四个外部电商渠道缺商户授权",
+    "device": "桌面Edge与手机尺寸仿真；微信及物理摄像头实机待测",
+    "physicalScale": "同平面投影换算及确认流程已测，实物标尺和面部误差待授权样本复核"
+  },
+  "cloudBusinessDataWrites": 0
+}

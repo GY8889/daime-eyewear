@@ -4,6 +4,8 @@ import {api,uploadFile,download,makeId} from './api.js';
 import {dimensionFields,initialAdjust,parts,viewLabels} from './project.js';
 import {asBlob,autoAdjust,clippingDelta,enhance,imageCanvas,photoStats,recommendBackground} from './photo.js';
 import GridCalibration from './GridCalibration.jsx';
+import {syncWorkbenchProject} from './sku-sync.js';
+import './sku-sync.css';
 import {detectLensContour} from './lens-contour.js';
 import {subjectFor} from './subject-photo.js';
 import {createPhotoModel,matchesPhotoModelSource,normalizePhotoContour,photoModelDefaults,photoModelSources} from './photo-model.js';
@@ -291,6 +293,7 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
         <option value="standard">标准近似轮廓</option><option value="traced">当前照片描点轮廓</option><option value="subject">自动识别轮廓 · 待复核</option>
       </select></label>
       <p className="panel-note">{contourMode==='standard'?'按下方尺寸生成标准近似镜架。描绘当前照片的镜片开口，可进一步贴近这款眼镜。':contourPoints.length?'已绑定当前照片的 '+contourPoints.length+' 个轮廓点。':'请描绘同一侧镜片开口，依次点选至少 6 点，再点击使用。'}</p>
+      {contourPoints.length>0 && <button className="button light full" onClick={()=>{selectAsset(photo);setMode('photo');setTracePoints(contourPoints.map(point=>[...point]));setTraceMode(true);}}>复核与拖动照片轮廓</button>}
       <button className="button light full" disabled={!photo || detecting} onClick={detectContour}><ScanLine size={15}/>{detecting?'正在识别镜片轮廓…':'自动识别镜片轮廓'}</button>
       <div className="small-action-row"><button className="button light" disabled={!photo} onClick={outline}><ScanLine size={15}/>{traceMode?'使用描点轮廓':'描绘镜片轮廓'}</button><button className="icon-button border" title="撤销轮廓标点" aria-label="撤销轮廓标点" disabled={!tracePoints.length} onClick={()=>setTracePoints(points=>points.slice(0,-1))}><Undo2 size={15}/></button><button className="icon-button border" title="清除轮廓标点" aria-label="清除轮廓标点" onClick={()=>{setTracePoints([]);setContourPoints([]);persistDraft(params,contourMode,[]);}}><RotateCcw size={15}/></button></div>
       <div className="form-grid">
@@ -369,8 +372,11 @@ export function CalibrationPanel({project,update,results,ready,toast,setMode,mea
   </>;
 }
 
-export function RenderPanel({project,cover,update,setMode,setView,setPortrait,viewer,toast}) {
+export function RenderPanel({project,cover,results,update,storeId,setMode,setView,setPortrait,viewer,toast,onOpenStore}) {
   const [pending,setPending] = useState(false);
+  const [syncing,setSyncing] = useState(false);
+  const [syncError,setSyncError] = useState('');
+  const syncLock=useRef(false);
   const [transparent,setTransparent] = useState(project.renderSettings?.transparent ?? project.background==='transparent');
   const [renderView,setRenderView] = useState(project.renderSettings?.view || 'angle');
   const [modelChoice,setModelChoice] = useState('');
@@ -437,8 +443,21 @@ export function RenderPanel({project,cover,update,setMode,setView,setPortrait,vi
     } catch(error) {if(active.current)toast(error.message);}
     finally {if(active.current)setPending(false);}
   }
+  async function saveToStore() {
+    if(syncLock.current) return;
+    syncLock.current=true;
+    setSyncing(true);
+    setSyncError('');
+    try {
+      const result=await syncWorkbenchProject({project,cover,results,storeId,viewer,isActive:()=>active.current});
+      if(!result || !active.current) return;
+      update({skuId:result.sku.id,storeSync:result.sync});
+      toast('已保存到门店 SKU 草稿');
+    } catch(error) {if(active.current){setSyncError(error.message);toast(error.message);}}
+    finally {syncLock.current=false;if(active.current)setSyncing(false);}
+  }
   const hasModel=!!(project.model || project.parameters);
-  return <>
+  return <fieldset className="workbench-operation-fields" disabled={pending || syncing} aria-busy={pending || syncing}>
     <div className="section-title">单品出图</div>
     {!hasModel&&<p className="panel-note">先在建模环节导入或生成眼镜模型，再选择角度出图。</p>}
     <label>出图角度<select value={renderView} onChange={e=>{setRenderView(e.target.value);settings({view:e.target.value});setView(e.target.value);setMode('3d');resetPortrait();}}>{standardRenderViews.map(k=><option value={k} key={k}>{viewLabels[k]}</option>)}</select></label>
@@ -452,86 +471,83 @@ export function RenderPanel({project,cover,update,setMode,setView,setPortrait,vi
       {portraitBlob&&<button className="button light full" onClick={resetPortrait}>返回单品 3D</button>}
     </details>
     <div className="small-action-row wrap"><button className="button light" disabled={pending || !hasModel} onClick={()=>capture('download')}><ArrowDownToLine size={15}/>下载高清图</button><button className="button button-primary" disabled={pending || !hasModel} onClick={()=>capture('save')}><Image size={15}/>{pending?'正在出图…':'保存渲染图'}</button></div>
+    <button className="button button-primary full" disabled={pending || syncing} onClick={saveToStore}><PackageCheck size={16}/>{syncing?'正在同步门店…':'保存到门店'}</button>
+    {syncError&&<p className="panel-note" role="alert">{syncError}，可以重试保存。</p>}
+    {project.storeSync?.storeId===storeId&&<p className="panel-note">已保存到所属门店 SKU 草稿。<a href={'/workbench?sku='+encodeURIComponent(project.storeSync.skuId)+'#stores'} onClick={event=>{if(onOpenStore){event.preventDefault();onOpenStore(project.storeSync.skuId);}}}>查看门店 SKU</a></p>}
     <details className="workspace-details" open><summary>已保存渲染图</summary>
       {Object.keys(project.renders || {}).length?<div className="render-gallery">{Object.entries(project.renders).map(([key,url])=><a key={key} href={url} target="_blank" rel="noreferrer"><img src={url} alt={viewLabels[key] || key.replace('portrait-','模特 · ')}/><span>{viewLabels[key] || key.replace('portrait-','模特 · ')}</span></a>)}</div>:<p className="muted">选择角度后保存渲染图，发布时会使用这些图片。</p>}
     </details>
-  </>;
+  </fieldset>;
 }
 
-export function PublishPanel({project,cover,results,update,storeId,setMode,viewer,toast}) {
+export function PublishPanel({project,cover,results,update,storeId,setMode,viewer,toast,onOpenStore}) {
   const [pending,setPending]=useState(false);
   const [entry,setEntry]=useState('');
+  const [storeSku,setStoreSku]=useState(null);
+  const [storeLoaded,setStoreLoaded]=useState(false);
   const active=useRef(true);
+  const operation=useRef(false);
   useEffect(()=>{active.current=true;return ()=>{active.current=false;};},[]);
-  const readyToVerify=results.filter(r=>r.key!=='local').every(r=>r.ok)&&project.drawingSource?.trim();
-  const price=project.price ?? 399;
-  const stock=project.stock ?? 12;
-  const fitMin=project.fitMin ?? '';
-  const fitMax=project.fitMax ?? '';
-  const newTag=project.isNew ?? true;
-  const catalogOpen=project.catalogOpen ?? storeId==='main';
-  async function publish() {
-    if(!cover || !(project.model || project.parameters)) return toast('确认版本前请添加主图与模型。');
-    if(!Number.isFinite(+price) || +price<=0 || !Number.isInteger(+stock) || +stock<0) return toast('请核对价格和库存。');
-    if((fitMin || fitMax) && (!(+fitMin>0) || !(+fitMax>=+fitMin))) return toast('请同时填写有效的面宽区间。');
+  useEffect(()=>{
+    let current=true;
+    setStoreLoaded(false);
+    api('/manage/sku?storeId='+encodeURIComponent(storeId)).then(result=>{
+      if(!current) return;
+      setStoreSku(result.skus?.find(sku=>sku.id===project.skuId || sku.sku===project.sku) || null);
+      setStoreLoaded(true);
+    }).catch(error=>{if(current){setEntry(error.message);setStoreLoaded(true);}});
+    return ()=>{current=false;};
+  },[project.id,storeId]);
+  const dirty=project.storeCommerceEdits || {};
+  const commerceValue=(key,fallback)=>Object.hasOwn(dirty,key) ? dirty[key] : storeSku ? storeSku[key] ?? fallback : project[key] ?? fallback;
+  const price=commerceValue('price','');
+  const stock=commerceValue('stock',0);
+  const fitMin=commerceValue('fitMin','');
+  const fitMax=commerceValue('fitMax','');
+  const newTag=commerceValue('isNew',true);
+  const catalogOpen=commerceValue('catalogOpen',storeId==='main');
+  const readyToVerify=project.modelProvenance?.dimensionStatus!=='pending'&&results.filter(result=>result.key!=='local').every(result=>result.ok)&&project.drawingSource?.trim();
+  function changeCommerce(key,value) {
+    update(previous=>({storeCommerceEdits:{...previous.storeCommerceEdits,[key]:value}}));
+  }
+  async function performSync(publishVersion) {
+    if(operation.current) return;
+    if(publishVersion) {
+      if(!cover || !(project.model || project.parameters)) return toast('确认版本前请添加主图与模型。');
+      if(!Number.isFinite(+price) || +price<=0 || !Number.isInteger(+stock) || +stock<0) return toast('请核对价格和库存。');
+      if((fitMin || fitMax) && (!(+fitMin>0) || !(+fitMax>=+fitMin))) return toast('请同时填写有效的面宽区间。');
+    }
+    operation.current=true;
     setPending(true);
     setEntry('');
     try {
-      let model=project.model;
-      const modelAsset=project.assets.find(asset=>asset.url===project.model);
-      const altered=project.parameters || project.appearance || project.replacement || modelAsset?.bundled;
-      if(altered) {
-        if(!viewer.current) {setMode('3d');throw new Error('请等待 3D 打开后重新确认。');}
-        const blob=await viewer.current.exportModel();
-        if(!active.current) return;
-        model=(await uploadFile(new File([blob],project.sku+'.glb',{type:'model/gltf-binary'}))).url;
-      }
-      if(!active.current) return;
-      const productImage=asset=>{
-        if(!asset) return null;
-        const subject=project.subjects?.[asset.id];
-        return subject?.sourceUrl===asset.url?subject.url:asset.url;
-      };
-      const images=standardRenderViews.map(view=>({view,url:project.renders?.[view] || productImage(project.assets.find(a=>a.kind==='image'&&a.view===view))})).filter(image=>image.url);
-      for(const [key,label] of portraitOptions) {
-        if(project.renders?.['portrait-'+key]) images.push({view:label,url:project.renders['portrait-'+key]});
-      }
-      const dimensions=Object.fromEntries(results.filter(r=>r.nominal!==''&&r.nominal!=null).map(r=>[r.key,+r.nominal]));
-      const payload={storeId,sku:project.sku,name:project.name,color:project.color || '默认款色',category:project.category,
-        price:+price,stock:+stock,isNew:newTag,catalogOpen,fitMin:fitMin?+fitMin:null,fitMax:fitMax?+fitMax:null,fitPenalty:3,dimensions,
-        verified:!!readyToVerify,cover:project.renders?.angle || productImage(cover),model,images,modelMap:altered?null:project.modelMap,
-        modelPreview:altered?null:project.modelPreview || null,
-        snapshot:{background:project.background,appearance:project.appearance,parts:project.replacement,view:project.renderSettings?.view || 'angle',
-          portraits:portraitOptions.filter(([key])=>project.renders?.['portrait-'+key]).map(([key])=>key),lighting:'studio-v1',dimensions:results,
-          source:project.drawingSource,revision:project.revision,photoModel:!!project.parameters,modelProvenance:project.modelProvenance || null,
-          renderSettings:project.renderSettings || null,renderSnapshots:project.renderSnapshots || null,
-          photoMeasurements:project.photoMeasurements || null,gridCalibrations:project.gridCalibrations || null}};
-      const listing=await api('/manage/sku?storeId='+encodeURIComponent(storeId));
-      if(!active.current) return;
-      const existing=listing.skus?.find(s=>s.sku===project.sku);
-      const skuId=project.skuId || existing?.id;
-      const saved=await api('/manage/sku'+(skuId?'/'+skuId:''),skuId?'PUT':'POST',payload);
-      const savedId=saved.sku?.id || saved.id || skuId;
-      if(!savedId) throw new Error('SKU 服务未返回款式编号');
-      const confirmed=await api('/manage/sku/'+savedId+'/confirm','POST',{});
+      const initialCommerce=publishVersion ? {price:+price,stock:+stock,fitMin:fitMin?+fitMin:null,fitMax:fitMax?+fitMax:null,isNew:newTag,catalogOpen} : {};
+      const saved=await syncWorkbenchProject({project,cover,results,storeId,viewer,commerce:dirty,initialCommerce,isActive:()=>active.current});
+      if(!saved || !active.current) return;
+      setStoreSku(saved.sku);
+      update({skuId:saved.sku.id,storeSync:saved.sync,storeCommerceEdits:{}});
+      if(!publishVersion) return toast('已保存到门店 SKU 草稿');
+      const confirmed=await api('/manage/sku/'+saved.sku.id+'/confirm','POST',{});
       const versionId=confirmed.version?.id || confirmed.id;
       const published=await api('/manage/versions/'+versionId+'/publish','POST',{channels:['site']});
       if(!published.release) throw new Error('版本已确认，独立站任务请到门店查看。');
       if(!active.current) return;
-      update({release:published.release,skuId:savedId,price:+price,stock:+stock,fitMin,fitMax,isNew:newTag,catalogOpen});
+      update({release:published.release});
       toast('独立站商品版本已发布');
     } catch(error) {if(active.current){setEntry(error.message);toast(error.message);}}
-    finally {if(active.current)setPending(false);}
+    finally {operation.current=false;if(active.current)setPending(false);}
   }
-  return <>
-    <div className="section-title">发布资料</div>
-    <div className="form-grid"><label>售价（元）<input type="number" min="1" step=".01" value={price} onChange={e=>update({price:e.target.value})}/></label><label>可售库存<input type="number" min="0" step="1" value={stock} onChange={e=>update({stock:e.target.value})}/></label><label>目标面宽下限<input type="number" min="50" value={fitMin} onChange={e=>update({fitMin:e.target.value})}/></label><label>目标面宽上限<input type="number" min="50" value={fitMax} onChange={e=>update({fitMax:e.target.value})}/></label></div>
-    <label className="checkbox"><input type="checkbox" checked={newTag} onChange={e=>update({isNew:e.target.checked})}/>显示新品标签</label>
-    <label className="checkbox"><input type="checkbox" checked={catalogOpen} onChange={e=>update({catalogOpen:e.target.checked})}/>向下级开放选品</label>
+  return <fieldset className="workbench-operation-fields" disabled={pending} aria-busy={pending}>
+    <div className="section-title">门店商品资料</div>
+    <div className="form-grid"><label>售价（元）<input type="number" min="1" step=".01" value={price} onChange={event=>changeCommerce('price',event.target.value)}/></label><label>可售库存<input type="number" min="0" step="1" value={stock} onChange={event=>changeCommerce('stock',event.target.value)}/></label><label>目标面宽下限<input type="number" min="50" value={fitMin} onChange={event=>changeCommerce('fitMin',event.target.value)}/></label><label>目标面宽上限<input type="number" min="50" value={fitMax} onChange={event=>changeCommerce('fitMax',event.target.value)}/></label></div>
+    <label className="checkbox"><input type="checkbox" checked={Boolean(newTag)} onChange={event=>changeCommerce('isNew',event.target.checked)}/>显示新品标签</label>
+    <label className="checkbox"><input type="checkbox" checked={Boolean(catalogOpen)} onChange={event=>changeCommerce('catalogOpen',event.target.checked)}/>向下级开放选品</label>
+    <button className="button light full" disabled={pending || !storeLoaded} onClick={()=>performSync(false)}><PackageCheck size={16}/>{pending?'正在处理…':'保存到门店'}</button>
+    {project.storeSync?.storeId===storeId&&<p className="panel-note">已同步门店 SKU 草稿。<a href={'/workbench?sku='+encodeURIComponent(project.storeSync.skuId)+'#stores'} onClick={event=>{if(onOpenStore){event.preventDefault();onOpenStore(project.storeSync.skuId);}}}>查看门店 SKU</a></p>}
     <div className="section-title">版本检查</div>
     <p className="panel-note">{project.model || project.parameters?'眼镜模型已准备。':'请先导入或生成眼镜模型。'} 已保存 {Object.keys(project.renders || {}).length} 张渲染图。</p>
     <p className="panel-note">{readyToVerify?'所需尺寸已核验。':'本版本将显示「展示规格待核验」。'}</p>
-    <button className="button button-primary full" disabled={pending} onClick={publish}><QrCode size={16}/>{pending?'正在发布…':'确认版本并发布独立站'}</button>
+    <button className="button button-primary full" disabled={pending || !storeLoaded} onClick={()=>performSync(true)}><QrCode size={16}/>{pending?'正在处理…':'确认版本并发布独立站'}</button>
     {entry&&<p className="panel-note" role="alert">{entry}</p>}
     {project.release&&<div className="release-box">
       {project.release.qrUrl&&<img src={project.release.qrUrl} alt="扫码打开版本"/>}
@@ -539,6 +555,6 @@ export function PublishPanel({project,cover,results,update,storeId,setMode,viewe
       {project.release.qrUrl&&<a href={project.release.qrUrl} download={project.sku+'-qr.png'}><ArrowDownToLine size={14}/>二维码 PNG</a>}
       {project.release.zipUrl&&<a href={project.release.zipUrl} download><ArrowDownToLine size={14}/>下载商品 ZIP</a>}
     </div>}
-    <p className="muted">发布后可在多级门店管理渠道任务和库存。</p>
-  </>;
+    <p className="muted">保存后可在门店继续维护商品。确认发布后，顾客可查看当前商品版本。</p>
+  </fieldset>;
 }

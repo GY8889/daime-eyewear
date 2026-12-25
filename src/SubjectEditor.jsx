@@ -162,7 +162,7 @@ function SubjectDialog({ project, image, update, toast, onApplied, close }) {
       if (!active.current) return;
       const file = await uploadFile(new File([blob], image.name.replace(/\.[^.]+$/, '') + '-眼镜主体.png', { type: 'image/png' }));
       if (!active.current) return;
-      const record = { sourceUrl: image.url, url: file.url, imageWidth: resultCanvas.width, imageHeight: resultCanvas.height, ...metrics, region, tolerance: +tolerance, methodVersion: subjectMethodVersion, createdAt: new Date().toISOString() };
+      const record = { sourceUrl: image.url, url: file.url, imageWidth: resultCanvas.width, imageHeight: resultCanvas.height, ...metrics, region, tolerance: +tolerance, reviewed: true, methodVersion: subjectMethodVersion, createdAt: new Date().toISOString() };
       update(previous => {
         const current = previous.assets.find(asset => asset.id === image.id);
         return current?.url === image.url ? { subjects: { ...previous.subjects, [image.id]: record } } : {};

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { get, all, run, fail, now, id, parse, json, root, data, assets, demo, paymentMode, expireOrders } from './db.mjs'
 import { context, login, shareAccess, logout, protectOrigin, getOperator, requireOperator, getCustomer, siteBase } from './security.mjs'
 import {
-  catalogFor, selectFromCatalog, saveSku, describeSku, skuFor, confirmSku, versionFor, releaseFor,
+  catalogFor, selectFromCatalog, saveSku, syncWorkbenchSku, describeSku, skuFor, confirmSku, versionFor, releaseFor,
   productFor, shopFor, releaseLinks, qrFor, zipFor, publishedAsset, isPublishedSample, channels,
 } from './products.mjs'
 import { listTasks, publish, withdraw } from './channels.mjs'
@@ -133,6 +133,11 @@ app.get('/api/manage/sku', (req, res) => {
   const actor = requireOperator(req, req.query.storeId)
   const skus = all('SELECT * FROM sku WHERE store=? ORDER BY created DESC', actor.storeId).map(describeSku)
   res.json({ skus, catalog: catalogFor(actor.storeId) })
+})
+
+app.post('/api/manage/workbench-sync', (req, res) => {
+  const actor = requireOperator(req, req.body?.storeId)
+  res.json(syncWorkbenchSku(actor.storeId, req.body || {}))
 })
 
 app.post('/api/manage/sku', (req, res) => {

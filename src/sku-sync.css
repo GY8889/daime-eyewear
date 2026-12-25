@@ -1,0 +1,14 @@
+.workbench-operation-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.workbench-operation-fields > label {
+  font-size: 11px;
+  font-weight: 650;
+  color: #4c5d4d;
+}
+.workbench-operation-fields[aria-busy="true"] {
+  cursor: progress;
+}

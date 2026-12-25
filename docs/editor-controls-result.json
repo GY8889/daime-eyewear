@@ -1,0 +1,13 @@
+{
+  "status": "pass",
+  "phase": "all",
+  "reports": [
+    "Materials UI passed multi-file selection, true DataTransfer drop, primary image, front/back ordering, color/view/part classification, same-id replacement, original popup and cross-style move.",
+    "Photo UI passed all six common and four advanced sliders, all individual resets, apply, white balance, result-only and comparison, PNG download, preserved-original variant saving, restore and local automatic correction.",
+    "Subject UI passed automatic background removal, ROI selection, erase/keep brushes, undo, restore, source/result view, strength and brush size controls, and reviewed transparent PNG saving with original source retained. Pixel assertions confirm clear surroundings/lenses and preserved frame, with baseplate excluded.",
+    "Real GLB UI passed separate frame/temple/lens colors, transparency, metal setting and original-material restore. Each operation was preceded by a saved render and invalidated that render, then rebuilt the visible WebGL model."
+  ],
+  "errors": [],
+  "scope": "isolated local database and browser UI controls; real grid photo, authorized real GLB and simple mask fixture",
+  "cloudBusinessDataWrites": 0
+}

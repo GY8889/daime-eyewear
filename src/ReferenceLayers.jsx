@@ -29,7 +29,7 @@ export async function pdfPage(url, page) {
     import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
   ]);
   GlobalWorkerOptions.workerSrc = worker;
-  const loading = getDocument(url);
+  const loading = getDocument({url,withCredentials:true});
   try {
     const pdf = await loading.promise;
     const pageNo = Math.min(pdf.numPages,Math.max(1,+page||1));

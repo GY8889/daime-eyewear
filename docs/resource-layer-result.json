@@ -1,0 +1,34 @@
+{
+  "status": "pass",
+  "reports": [
+    "All five blend modes, opacity, X/Y/scale/rotation keyboard controls, layer side/order, hide/show, reset/remove, markers and side layout/save passed.",
+    "A real two-page PDF opens and selecting page 2 changes the rendered page.",
+    "Unreadable PDF keeps a visible cause, retry and original-file link; selecting the valid PDF recovers its preview.",
+    "glTF missing binary is rejected. The complete glTF+BIN+PNG group bundles data URIs, skips the auxiliary binary as a separate asset and opens its actual mesh.",
+    {
+      "engineeringInputs": [
+        {
+          "name": "archive-dwg.dwg",
+          "bytes": 488000
+        },
+        {
+          "name": "archive-cdr.cdr",
+          "bytes": 173171
+        },
+        {
+          "name": "archive-stp.stp",
+          "bytes": 7288315
+        },
+        {
+          "name": "archive-fbx.fbx",
+          "bytes": 212544
+        }
+      ],
+      "stepConverter": false,
+      "archivePreviewState": "original download retained; unsupported conversion requests a PNG/PDF/GLB preview"
+    }
+  ],
+  "errors": [],
+  "environment": "isolated local database, desktop Chromium through Edge",
+  "cloudBusinessDataWrites": 0
+}

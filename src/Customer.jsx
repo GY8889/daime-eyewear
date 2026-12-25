@@ -336,17 +336,21 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure }) {
   const [manual, setManual] = useState(false);
   const [replaceAt, setReplaceAt] = useState(0);
   const [overlay, setOverlay] = useState(null);
+  const [overlayState, setOverlayState] = useState('loading');
   const [aligned, setAligned] = useState(false);
   const [manualConfirmed, setManualConfirmed] = useState(false);
 
   useEffect(() => {
     let active = true;
+    setOverlay(null);
+    setOverlayState('loading');
     const tryOnOverlay = product.modelMap?.tryOnOverlay || product.tryOnOverlay;
     const defaultOverlay = product.id.startsWith('sun') ? '/samples/sun-tryon.webp'
       : product.id.startsWith('metal') ? '/samples/metal-tryon.webp' : null;
     if (tryOnOverlay || defaultOverlay) loadPicture(tryOnOverlay || defaultOverlay).then(image => {
-      if (active) setOverlay(image);
-    }).catch(() => {});
+      if (active) { setOverlay(image); setOverlayState('ready'); }
+    }).catch(() => { if (active) setOverlayState('generic'); });
+    else setOverlayState('generic');
     return () => { active = false; };
   }, [product.id, product.modelMap, product.tryOnOverlay]);
 
@@ -493,6 +497,7 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure }) {
 
   return <section className="cu-flow">
     <div className="cu-section-top"><div><h1>试戴 {product.name}</h1><p>{product.color} · {productSpec(product)}</p></div></div>
+    {overlayState === 'generic' && <Notice>当前为通用镜架轮廓，商品试戴素材待补充。</Notice>}
     <div className="cu-try-grid">
       <div className="cu-fit-stage">
         <canvas ref={display} className="cu-try-canvas" hidden={!loaded || calibrate} aria-label="试戴画布"/>

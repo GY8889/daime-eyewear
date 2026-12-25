@@ -79,7 +79,24 @@ export function createPhotoModel(project, source, parameters, contourMode, conto
     modelProvenance: {
       methodVersion: photoModelMethod, sourceId: source.id, sourceUrl: source.url, sourceName: source.name,
       contourMethod: custom ? contourMode : 'standard-approximation', approximate: true,
-      dimensionSource: 'operator-confirmed-input', createdAt: new Date().toISOString(),
+      dimensionSource: 'operator-confirmed-input', dimensionStatus: 'confirmed-input', createdAt: new Date().toISOString(),
     },
+  };
+}
+
+export function previewPhotoModel(project, source, detected) {
+  const params = photoModelDefaults(project, source);
+  const bounds = detected.lensBounds;
+  if (!Array.isArray(bounds) || !(bounds[2] > 0) || !(bounds[3] > 0) || !(detected.imageWidth > 0) || !(detected.imageHeight > 0)) {
+    throw new Error('照片轮廓比例缺失，请手动描绘或补充正面照片');
+  }
+  if (!(+project.nominal?.b > 0)) {
+    params.lensHeight = Number((params.lensWidth * bounds[3] * detected.imageHeight / (bounds[2] * detected.imageWidth)).toFixed(2));
+  }
+  const created = createPhotoModel(project, source, params, 'subject', detected.points);
+  return {
+    ...created,
+    modelProvenance: { ...created.modelProvenance, dimensionSource: 'photo-relative-preview', dimensionStatus: 'pending', contourDetection: detected.method },
+    photoModelDraft: { sourceId: source.id, sourceUrl: source.url, parameters: created.parameters, contourMode: 'subject', contourPoints: detected.points },
   };
 }

@@ -121,3 +121,34 @@ export function sameGridCalibration(record, calibration) {
   if (!Array.isArray(record.corners) || !Array.isArray(calibration.corners) || record.corners.length !== 4 || calibration.corners.length !== 4) return false;
   return record.corners.every((point, index) => Array.isArray(point) && point.length === 2 && point.every((value, axis) => Number.isFinite(value) && value === calibration.corners[index]?.[axis]));
 }
+
+export function confirmGridMeasurement(project, field, confirmation = {}) {
+  if (!['a', 'b', 'dbl', 'temple', 'width', 'local'].includes(field)) throw new Error('请选择可用于镜架的尺寸字段');
+  const record = project.photoMeasurements?.[field];
+  const source = project.assets.find(asset => asset.id === record?.sourceId);
+  if (!record || !source || source.referenceOnly || source.usage === 'grid-template') throw new Error('请先在镜架同拍照片中完成测量');
+  if (record.sourceUrl !== (source.originalUrl || source.url) || !sameGridCalibration(record, project.gridCalibrations?.[source.id])) {
+    throw new Error('照片或标定已变化，请重新测量后确认');
+  }
+  if (!record.gridInPhoto || !record.cellSizeConfirmed) throw new Error('请确认同拍网格和每格毫米尺寸');
+  if (!record.planeConfirmed) throw new Error('网格与镜架测点尚未确认同平面，当前换算值仅作参考');
+  if (record.extrapolated) throw new Error('测点超出网格标定范围，请扩大圈选区域后复测');
+  if (!Number.isFinite(record.valueMm) || record.valueMm <= 0) throw new Error('当前照片测量值无效，请重新选择端点');
+  if (confirmation.confirmed !== true) throw new Error('请核对字段测点口径后确认带入');
+  const valueMm = Number(record.valueMm.toFixed(3));
+  return {
+    nominal: { ...project.nominal, [field]: valueMm },
+    dimensionEvidence: {
+      ...project.dimensionEvidence,
+      [field]: {
+        method: 'operator-confirmed-grid-reference', field, valueMm, unit: 'mm',
+        sourceId: source.id, sourceUrl: record.sourceUrl, sourceName: source.name,
+        measurementCreatedAt: record.createdAt, confirmedAt: confirmation.confirmedAt || new Date().toISOString(),
+        gridCalibration: { ...project.gridCalibrations[source.id] },
+        points: record.points, note: record.note,
+        previousNominal: project.nominal?.[field] ?? null,
+        modelRemeasurement: 'pending',
+      },
+    },
+  };
+}

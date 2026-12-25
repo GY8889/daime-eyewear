@@ -1,0 +1,40 @@
+{
+  "sourceQr": "本轮附件 1",
+  "decodedUrl": "https://hub.realibox.com/share/2380657139281559642",
+  "publicTitle": "XINADU-2",
+  "publicShareStatus": 200,
+  "fileFormatObserved": "rbx",
+  "fileFormatNote": "公开查看器加载专有 rbx 资源，未提供原始 GLB 下载入口",
+  "sourcePairing": "与 DW5877 分开保存，外观款型不同",
+  "iframeHeaders": {
+    "xFrameOptions": null,
+    "contentSecurityPolicy": null
+  },
+  "cover": {
+    "url": "https://image.realibox.com/2324232098599141614/7322c544d8488d692eb5e33589864290/7322c544d8488d692eb5e33589864290.png",
+    "stored": "public/samples/xinadu-realibox-cover.png",
+    "sha256": "55f95a09f8352ffd0a4b5d408e27971dd0587f9275594180380673f964025f3e"
+  },
+  "portfolio": {
+    "url": "https://jaq233.github.io/portfolio/",
+    "detail": "https://jaq233.github.io/portfolio/detail.html",
+    "observedCapabilities": [
+      "图片大图",
+      "多视角图片",
+      "视频预览"
+    ],
+    "glbReferencesFound": 0
+  },
+  "capabilities": {
+    "externalInteractive3d": true,
+    "localGeometryEditing": false,
+    "glbExport": false,
+    "confirmedDimensions": false
+  },
+  "integration": {
+    "default": "独立项目封面与打开原3D分享入口",
+    "inlinePreview": "提供用户主动尝试与重载入口",
+    "inlineVerification": "本地HTTP来源两次加载未出现渲染canvas，站内嵌入待来源平台联调",
+    "localModelRequirement": "可编辑、测量及本地渲染需要来源方提供标准GLB"
+  }
+}

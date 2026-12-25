@@ -51,7 +51,7 @@ function components(binary, width, height, value) {
   return { labels, groups };
 }
 
-function enclosingFrame(hole, holeLabels, frameLabels, width) {
+function enclosingFrame(hole, holeLabels, frameLabels, width, frameGroups) {
   const counts = new Map();
   for (let y = hole.top; y <= hole.bottom; y++) for (let x = hole.left; x <= hole.right; x++) {
     const index = y * width + x;
@@ -61,29 +61,37 @@ function enclosingFrame(hole, holeLabels, frameLabels, width) {
       if (label) counts.set(label, (counts.get(label) || 0) + 1);
     }
   }
-  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  const ranked = [...counts.entries()].filter(([label]) => {
+    const frame = frameGroups[label - 1];
+    return frame && frame.left <= hole.left && frame.right >= hole.right && frame.top <= hole.top && frame.bottom >= hole.bottom;
+  }).sort((a, b) => b[1] - a[1]);
   const total = ranked.reduce((sum, [, count]) => sum + count, 0);
   return ranked[0]?.[1] >= total * .85 ? ranked[0][0] : null;
 }
 
 function radialContour(hole, labels, width, height) {
   const [cx, cy] = hole.center;
-  if (labels[Math.round(cy) * width + Math.round(cx)] !== hole.label) throw new Error(retryMessage);
   const points = [];
   for (let angleIndex = 0; angleIndex < 40; angleIndex++) {
     const angle = angleIndex * Math.PI * 2 / 40;
     const dx = Math.cos(angle), dy = Math.sin(angle);
-    let previous = [cx, cy];
+    let previous = null;
     for (let radius = .5; radius <= Math.max(hole.width, hole.height) * 1.5; radius += .5) {
       const x = cx + dx * radius, y = cy + dy * radius;
       const roundedX = Math.round(x), roundedY = Math.round(y);
-      if (roundedX < 0 || roundedY < 0 || roundedX >= width || roundedY >= height || labels[roundedY * width + roundedX] !== hole.label) break;
-      previous = [x, y];
+      if (roundedX < 0 || roundedY < 0 || roundedX >= width || roundedY >= height) break;
+      if (labels[roundedY * width + roundedX] === hole.label) previous = [x, y];
     }
+    if (!previous) throw new Error(retryMessage);
     points.push([previous[0] / (width - 1), 1 - previous[1] / (height - 1)]);
   }
   if (new Set(points.map(point => point.map(value => value.toFixed(4)).join(','))).size < 32) throw new Error(retryMessage);
-  return points;
+  let smooth = points;
+  for (let pass = 0; pass < 2; pass++) {
+    smooth = smooth.map((point,index) => point.map((value,axis) =>
+      (smooth[(index + smooth.length - 1) % smooth.length][axis] + value * 2 + smooth[(index + 1) % smooth.length][axis]) / 4));
+  }
+  return smooth;
 }
 
 export function lensContourFromMask(alpha, width, height) {
@@ -93,7 +101,7 @@ export function lensContourFromMask(alpha, width, height) {
   const frames = components(binary, width, height, 1);
   const candidates = holes.groups.filter(hole => !hole.edge && hole.area >= Math.max(45, width * height * .0008) && hole.area < width * height * .22
     && hole.width >= width * .035 && hole.height >= height * .035 && hole.width / hole.height >= .65 && hole.width / hole.height <= 3.2
-    && hole.area / (hole.width * hole.height) > .48 && hole.center[1] < height * .8).map(hole => ({ ...hole, frame: enclosingFrame(hole, holes.labels, frames.labels, width) }));
+    && hole.area / (hole.width * hole.height) > .48 && hole.center[1] < height * .8).map(hole => ({ ...hole, frame: enclosingFrame(hole, holes.labels, frames.labels, width, frames.groups) }));
   const pairs = [];
   for (let i = 0; i < candidates.length; i++) for (let j = i + 1; j < candidates.length; j++) {
     const [left, right] = [candidates[i], candidates[j]].sort((a, b) => a.center[0] - b.center[0]);
@@ -112,7 +120,7 @@ export function lensContourFromMask(alpha, width, height) {
   const [left, right] = pairs[0];
   return { points: radialContour(right, holes.labels, width, height), lensBounds: [right.left / width, right.top / height, right.width / width, right.height / height],
     pairedBounds: [left.left / width, Math.min(left.top, right.top) / height, (right.right - left.left + 1) / width, (Math.max(left.bottom, right.bottom) - Math.min(left.top, right.top) + 1) / height],
-    method: 'paired-lens-openings-v1', imageWidth: width, imageHeight: height, approximate: true };
+    method: 'paired-lens-openings-v2', imageWidth: width, imageHeight: height, approximate: true };
 }
 
 export async function detectLensContour(url) {
@@ -120,13 +128,24 @@ export async function detectLensContour(url) {
   const pixels = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
   let transparent = 0;
   for (let index = 3; index < pixels.data.length; index += 4) if (pixels.data[index] < 30) transparent++;
-  let alpha;
+  let reason = retryMessage;
   try {
-    alpha = transparent > canvas.width * canvas.height * .03
+    const alpha = transparent > canvas.width * canvas.height * .03
       ? Uint8ClampedArray.from({ length: canvas.width * canvas.height }, (_, index) => pixels.data[index * 4 + 3])
       : backgroundMask(pixels, { tolerance: 24 }).alpha;
-  } catch (error) {
-    throw new Error(error.message + '，也可手动描绘镜片轮廓');
+    return lensContourFromMask(alpha, canvas.width, canvas.height);
+  } catch (error) { reason = error.message; }
+  // Reflections may tint the entire transparent lens. Dark rim masks retain its opening.
+  for (const threshold of [55, 75, 95, 115, 135, 155]) {
+    const alpha = new Uint8ClampedArray(canvas.width * canvas.height);
+    for (let index = 0; index < alpha.length; index++) {
+      const offset = index * 4;
+      const light = pixels.data[offset] * .2126 + pixels.data[offset + 1] * .7152 + pixels.data[offset + 2] * .0722;
+      alpha[index] = pixels.data[offset + 3] >= 100 && light < threshold ? 255 : 0;
+    }
+    try {
+      return { ...lensContourFromMask(alpha, canvas.width, canvas.height), method: 'paired-lens-rim-v3', threshold };
+    } catch {}
   }
-  return lensContourFromMask(alpha, canvas.width, canvas.height);
+  throw new Error(reason.includes('手动描绘') ? reason : reason + '，也可手动描绘镜片轮廓');
 }

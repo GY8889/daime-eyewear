@@ -1,0 +1,48 @@
+{
+  "status": "pass",
+  "baseUrl": "https://daime-eyewear-production.up.railway.app",
+  "expectedAppBundle": "App-X1ZLDT61.js",
+  "reports": [
+    {
+      "device": "desktop",
+      "homeEntries": 3,
+      "workflowSteps": 6,
+      "dw5877MaterialsAtLeast": 17,
+      "samePhotoGridCount": 7,
+      "defaultGridPhoto": "dw5877-grid-07",
+      "declaredCellMm": 1,
+      "samePlaneRequiresConfirmation": true,
+      "independentGridCannotCalibrate": true,
+      "renderStoreSaveEntry": true,
+      "publishStoreSaveEntry": true,
+      "external3dDefault": "explicit-original-share-link",
+      "externalIframeAttemptAvailable": true,
+      "externalIframeRendering": "not-claimed-preexisting-local-test-white-screen",
+      "returnHome": true
+    },
+    {
+      "device": "mobile",
+      "homeEntries": 3,
+      "workflowSteps": 6,
+      "dw5877MaterialsAtLeast": 17,
+      "samePhotoGridCount": 7,
+      "defaultGridPhoto": "dw5877-grid-07",
+      "declaredCellMm": 1,
+      "samePlaneRequiresConfirmation": true,
+      "independentGridCannotCalibrate": true,
+      "renderStoreSaveEntry": true,
+      "publishStoreSaveEntry": true,
+      "external3dDefault": "explicit-original-share-link",
+      "externalIframeAttemptAvailable": true,
+      "externalIframeRendering": "not-claimed-preexisting-local-test-white-screen",
+      "returnHome": true
+    }
+  ],
+  "errors": [],
+  "mockedWorkspaceSaves": 7,
+  "cloudBusinessDataWrites": 0,
+  "externalDependencies": {
+    "realiboxIframe": "入口与重试按钮已检查，站内模型渲染尚未通过；可打开原分享"
+  },
+  "scope": "线上只读，桌面 Edge 和 iPhone13 浏览器尺寸仿真；未进行实机微信测试或线上写操作"
+}

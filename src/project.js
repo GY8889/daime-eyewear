@@ -21,7 +21,7 @@ export const captureProjects = [{
   color: '灰透配金色（待核对）', modelKind: 'photo', status: 'draft', background: '#e8ecdf', nominal: {},
   drawingSource: '本次附件 4、6 的镜片印字，款号和 50–19–148 尚待人工确认',
   labelCandidate: { sku: 'DW5877', a: 50, dbl: 19, temple: 148, status: 'pending_confirmation' },
-  captureProtocol: { gridCellMm: 1, camera: '', gridCaptured: false, deviceEvidence: '附件无 EXIF，设备待录入' },
+  captureProtocol: { gridCellMm: 1, gridCellEvidence: 'user-declared', camera: '', gridCaptured: true, deviceEvidence: '照片设备待录入，用户说明底盘每格 1×1 mm' },
   assets: [
     ['back', '背面参考', false], ['angle', '斜视参考 A', false], ['angle', '斜视参考 B', false],
     ['front', '正面原图 A', true], ['top', '俯视原图', false], ['front', '正面原图 B', false],
@@ -35,7 +35,32 @@ export const captureProjects = [{
       sourceAttachment: '本次附件 ' + (index + 1), gridVisible: false,
       referenceOnly: view === 'grid', usage: view === 'grid' ? 'grid-template' : 'product-reference',
     };
-  }),
+  }).concat([
+    {"id": "dw5877-grid-01", "name": "后视俯拍 · 同拍网格.jpg", "kind": "image", "view": "back", "url": "/samples/dw5877/grid-preview-01.webp", "originalUrl": "/samples/dw5877/grid-original-01.jpg", "sourceAttachment": "本轮网格附件 2", "gridVisible": true, "gridCellMm": 1, "gridCellEvidence": "user-declared", "referenceOnly": false, "usage": "product-reference", "viewNeedsConfirmation": true},
+    {"id": "dw5877-grid-02", "name": "后视 · 同拍网格.jpg", "kind": "image", "view": "back", "url": "/samples/dw5877/grid-preview-02.webp", "originalUrl": "/samples/dw5877/grid-original-02.jpg", "sourceAttachment": "本轮网格附件 3", "gridVisible": true, "gridCellMm": 1, "gridCellEvidence": "user-declared", "referenceOnly": false, "usage": "product-reference", "viewNeedsConfirmation": true},
+    {"id": "dw5877-grid-03", "name": "侧面 · 同拍网格.jpg", "kind": "image", "view": "side", "url": "/samples/dw5877/grid-preview-03.webp", "originalUrl": "/samples/dw5877/grid-original-03.jpg", "sourceAttachment": "本轮网格附件 4", "gridVisible": true, "gridCellMm": 1, "gridCellEvidence": "user-declared", "referenceOnly": false, "usage": "product-reference", "viewNeedsConfirmation": true},
+    {"id": "dw5877-grid-04", "name": "斜视 A · 同拍网格.jpg", "kind": "image", "view": "angle", "url": "/samples/dw5877/grid-preview-04.webp", "originalUrl": "/samples/dw5877/grid-original-04.jpg", "sourceAttachment": "本轮网格附件 5", "gridVisible": true, "gridCellMm": 1, "gridCellEvidence": "user-declared", "referenceOnly": false, "usage": "product-reference", "viewNeedsConfirmation": false},
+    {"id": "dw5877-grid-05", "name": "斜视 B · 同拍网格.jpg", "kind": "image", "view": "angle", "url": "/samples/dw5877/grid-preview-05.webp", "originalUrl": "/samples/dw5877/grid-original-05.jpg", "sourceAttachment": "本轮网格附件 6", "gridVisible": true, "gridCellMm": 1, "gridCellEvidence": "user-declared", "referenceOnly": false, "usage": "product-reference", "viewNeedsConfirmation": false},
+    {"id": "dw5877-grid-06", "name": "正面 · 同拍网格.jpg", "kind": "image", "view": "front", "url": "/samples/dw5877/grid-preview-06.webp", "originalUrl": "/samples/dw5877/grid-original-06.jpg", "sourceAttachment": "本轮网格附件 7", "gridVisible": true, "gridCellMm": 1, "gridCellEvidence": "user-declared", "referenceOnly": false, "usage": "product-reference", "viewNeedsConfirmation": false},
+    {"id": "dw5877-grid-07", "name": "俯视 · 同拍网格.jpg", "kind": "image", "view": "top", "url": "/samples/dw5877/grid-preview-07.webp", "originalUrl": "/samples/dw5877/grid-original-07.jpg", "sourceAttachment": "本轮网格附件 8", "gridVisible": true, "gridCellMm": 1, "gridCellEvidence": "user-declared", "referenceOnly": false, "usage": "product-reference", "viewNeedsConfirmation": false},
+    {"id": "dw5877-grid-08", "name": "独立圆形网格底盘.jpg", "kind": "image", "view": "grid", "url": "/samples/dw5877/grid-preview-08.webp", "originalUrl": "/samples/dw5877/grid-original-08.jpg", "sourceAttachment": "本轮网格附件 9", "gridVisible": false, "gridCellMm": 1, "gridCellEvidence": "user-declared", "referenceOnly": true, "usage": "grid-template", "viewNeedsConfirmation": false},
+  ]),
+}, {
+  id: 'xinadu-realibox', sku: 'XINADU-2-REF', name: 'XINADU-2 · 外部 3D', category: '镜架',
+  color: '来源色材', status: 'draft', modelKind: 'external', background: '#e8ecdf', nominal: {},
+  drawingSource: '本轮二维码公开分享，XINADU-2；尺寸、款号及业务 SKU 待核对',
+  externalViewer: {
+    provider: 'Realibox', url: 'https://hub.realibox.com/share/2380657139281559642',
+    embedUrl: 'https://hub.realibox.com/viewer/scene/2326472213564227822/2326747776615973102/2326747779886481646?share=true&organiz_id=2324232098825634030',
+    sourceQrAttachment: '本轮附件 1', format: 'rbx', exportAvailable: false,
+    note: '公开 3D 分享可浏览，原始 GLB 与测点未提供。导入原始模型后可编辑和出图。',
+  },
+  assets: [
+    { id: 'xinadu-cover', name: 'XINADU-2 分享封面.png', kind: 'image', view: 'front', main: true,
+      url: '/samples/xinadu-realibox-cover.png', sourceAttachment: '本轮附件 1 指向的公开分享封面', referenceOnly: true },
+    { id: 'xinadu-external-model', name: 'XINADU-2 Realibox 3D', kind: 'external-model', view: 'model',
+      url: 'https://hub.realibox.com/share/2380657139281559642', provider: 'Realibox', sourceAttachment: '本轮附件 1' },
+  ],
 }];
 
 export const defaultProjects = [
@@ -68,6 +93,7 @@ export function inspection(project) {
     const absent = value => value === '' || value == null || !Number.isFinite(+value);
     let message = '通过';
     if (project.conflicts?.[key]) message = '同字段证据冲突';
+    else if (project.modelProvenance?.dimensionStatus==='pending') message = '建模比例待确认';
     else if (!['mm','cm','m'].includes(project.unit)) message = '需确认导入单位';
     else if ((project.modelKind==='photo' ? 'mm' : project.modelMap?.confirmedUnit) &&
       (project.modelKind==='photo' ? 'mm' : project.modelMap.confirmedUnit) !== project.unit) message = '单位与来源不符';

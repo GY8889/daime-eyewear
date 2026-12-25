@@ -211,6 +211,8 @@ export function StoreAdmin({ onLogin }) {
   const [promoHours, setPromoHours] = useState(72)
   const [promoAccount, setPromoAccount] = useState('')
   const [promoFormOpen, setPromoFormOpen] = useState(false)
+  const requestedSku = new URLSearchParams(location.search).get('sku') || ''
+  const openedSkuLink = useRef('')
   const actor = ctx?.actor
   const store = ctx?.stores?.[0]
   const isPromoter = actor?.role === 'promoter'
@@ -223,7 +225,7 @@ export function StoreAdmin({ onLogin }) {
   async function load(tab, storeId) {
     if (!storeId) return
     const result = await storeRequest(tab + '?storeId=' + encodeURIComponent(storeId))
-    setRows(result)
+    setRows({...result, scopeStoreId:storeId, scopeActorId:actor?.id})
   }
 
   useEffect(() => {
@@ -233,7 +235,7 @@ export function StoreAdmin({ onLogin }) {
     if (!actor || !store || (!isStaff && !isPromoter)) { setBusy(false); return }
     setBusy(true)
     storeRequest(openedSection + '?storeId=' + encodeURIComponent(store.id)).then(value => {
-      if (current) setRows(value)
+      if (current) setRows({...value, scopeStoreId:store.id, scopeActorId:actor.id})
     }).catch(err => {
       if (current) setError(err.message)
     }).finally(() => {
@@ -241,6 +243,28 @@ export function StoreAdmin({ onLogin }) {
     })
     return () => { current = false }
   }, [openedSection, actor?.id, store?.id, isPromoter, isStaff])
+
+  useEffect(() => {
+    if (!requestedSku || !actor || !store || busy) return
+    const request = actor.id + ':' + requestedSku
+    if (openedSkuLink.current === request) return
+    if (!isStaff) {
+      openedSkuLink.current = request
+      setMessage('当前账号无法编辑门店 SKU。')
+      return
+    }
+    if (openedSection !== 'sku' || rows.scopeStoreId !== store.id || rows.scopeActorId !== actor.id || !Array.isArray(rows.skus)) return
+    openedSkuLink.current = request
+    const row = rows.skus.find(item => item.id === requestedSku)
+    if (!row) {
+      setMessage('该 SKU 不在当前门店的可编辑目录中，请核对账号或返回工作台重新保存。')
+      return
+    }
+    setFilter('all')
+    setQuery('')
+    setDialog({kind:'sku', row})
+    setMessage('已打开工作台同步的 SKU 草稿。')
+  }, [requestedSku, actor?.id, store?.id, busy, openedSection, rows, isStaff])
 
   async function modify(action, success) {
     setError('')

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Crosshair, RotateCcw, Undo2, X } from 'lucide-react';
 import { dimensionFields, viewLabels } from './project.js';
-import { createGridCalibration, gridMethodVersion, measureGridPoints, sameGridCalibration } from './grid-calibration.js';
+import { confirmGridMeasurement, createGridCalibration, gridMethodVersion, measureGridPoints, sameGridCalibration } from './grid-calibration.js';
 import './grid-calibration.css';
 
 const cornerNames = ['左上', '右上', '右下', '左下'];
@@ -14,14 +14,14 @@ function GridDialog({ project, asset, assets, changeAsset, update, toast, close 
   const dialog = useRef(null);
   const prior = project.gridCalibrations?.[asset.id];
   const saved = sourceMatches(prior, asset) && validPointList(prior.corners) && prior.corners.length === 4 && validPointList(prior.points || []) ? prior : null;
-  const [cellMm, setCellMm] = useState(saved?.cellMm ?? 1);
+  const [cellMm, setCellMm] = useState(saved?.cellMm ?? asset.gridCellMm ?? 1);
   const [columns, setColumns] = useState(saved?.columns ?? 10);
   const [rows, setRows] = useState(saved?.rows ?? 10);
   const [corners, setCorners] = useState(saved?.corners || []);
   const [points, setPoints] = useState(saved?.points || []);
   const [field, setField] = useState(saved?.lastField || 'a');
-  const [gridInPhoto, setGridInPhoto] = useState(saved?.gridInPhoto === true);
-  const [cellSizeConfirmed, setCellSizeConfirmed] = useState(saved?.cellSizeConfirmed === true);
+  const [gridInPhoto, setGridInPhoto] = useState(saved?.gridInPhoto ?? asset.gridVisible === true);
+  const [cellSizeConfirmed, setCellSizeConfirmed] = useState(saved?.cellSizeConfirmed ?? asset.gridCellEvidence === 'user-declared');
   const [planeConfirmed, setPlaneConfirmed] = useState(saved?.planeConfirmed === true);
   const [imageSize, setImageSize] = useState(null);
   const [calibration, setCalibration] = useState(null);
@@ -178,7 +178,8 @@ function GridDialog({ project, asset, assets, changeAsset, update, toast, close 
           </div>
           <p className="grid-hint">圈选完整矩形区域，填写其中的小格数量。角点顺序为左上 → 右上 → 右下 → 左下。</p>
           <label className="grid-check"><input type="checkbox" checked={gridInPhoto} onChange={event => { setGridInPhoto(event.target.checked); invalidate(); }}/>照片中已实际拍入网格</label>
-          <label className="grid-check"><input type="checkbox" checked={cellSizeConfirmed} onChange={event => { setCellSizeConfirmed(event.target.checked); invalidate(); }}/>已用实物尺核实每格尺寸</label>
+          <label className="grid-check"><input type="checkbox" checked={cellSizeConfirmed} onChange={event => { setCellSizeConfirmed(event.target.checked); invalidate(); }}/>确认采用上述每格尺寸</label>
+          {asset.gridCellEvidence === 'user-declared' && <p className="grid-hint">用户提供的底盘为 1×1 mm 小格，放大后按小格计数。打印或更换底盘后请用实物尺复核。</p>}
           <div className="grid-action-row">
             <button type="button" className="button light" disabled={!corners.length} onClick={() => { setCorners(previous => previous.slice(0, -1)); invalidate(); }}><Undo2 size={14}/>撤销角点</button>
             <button type="button" className="button light" onClick={() => { setCorners([]); invalidate(); }}><RotateCcw size={14}/>重选四角</button>
@@ -207,19 +208,28 @@ export default function GridCalibration({ project, update, toast }) {
   const assets = project.assets.filter(asset => asset.kind === 'image');
   const [assetId, setAssetId] = useState('');
   const [opened, setOpened] = useState(false);
-  const asset = assets.find(item => item.id === assetId) || assets.find(item => item.main && !isTemplate(item)) || assets.find(item => !isTemplate(item)) || assets[0];
+  const asset = assets.find(item => item.id === assetId) || assets.find(item => item.gridVisible && item.view === 'top' && !isTemplate(item)) || assets.find(item => item.gridVisible && !isTemplate(item)) || assets.find(item => item.main && !isTemplate(item)) || assets.find(item => !isTemplate(item)) || assets[0];
   const records = Object.entries(project.photoMeasurements || {}).filter(([, record]) => record && typeof record === 'object');
 
   useEffect(() => { setOpened(false); setAssetId(''); }, [project.id]);
 
+  function applyMeasurement(field) {
+    try {
+      const patch = confirmGridMeasurement(project, field, { confirmed: true });
+      update(patch);
+      toast?.('已带入标称尺寸，可在建模环节使用；生成后继续复测模型');
+    } catch (reason) { toast?.(reason.message); }
+  }
+
   return <details className="workspace-details grid-calibration">
     <summary>1×1 mm 网格校准</summary>
-    <p className="muted">在同拍原图上选四个网格角，再选两个待测端点。照片换算值作为尺寸参考保存。</p>
+    <p className="muted">在同拍原图上选四个网格角，再选两个待测端点。先保存参考值，核对测点和平面后可确认带入建模尺寸。</p>
     <label>校准照片<select value={asset?.id || ''} onChange={event => setAssetId(event.target.value)}>
       {!assets.length && <option value="">请先上传照片</option>}
       {assets.map(item => <option key={item.id} value={item.id}>{viewLabels[item.view] || '照片'} · {item.name}</option>)}
     </select></label>
     {isTemplate(asset) && <p className="panel-note">独立网格参考，需与镜架同拍后再测量。</p>}
+    {asset?.gridVisible && <p className="panel-note">本图已拍入 1 mm 底盘网格。底盘上的格子仅标定底盘平面，立起的镜框宽高、悬空镜腿需同平面标尺或实体复测。</p>}
     <button type="button" className="button light full" disabled={!asset} onClick={() => setOpened(true)}><Crosshair size={15}/>打开网格校准</button>
     {records.length > 0 && <ul className="grid-records">{records.map(([key, record]) => {
       const title = dimensionFields.find(([id]) => id === key)?.[1] || key;
@@ -229,7 +239,10 @@ export default function GridCalibration({ project, update, toast }) {
       let status = '照片参考 · 待实体复测';
       if (!current) status = '来源已变化 · 需重校';
       else if (!calibrationCurrent) status = '标定已更改 · 需重测';
-      return <li key={key}><span>{title}</span><strong>{Number.isFinite(record.valueMm) ? record.valueMm.toFixed(2) + ' mm' : '待复测'}</strong><small>{status}</small></li>;
+      const applied = project.dimensionEvidence?.[key]?.measurementCreatedAt === record.createdAt && Math.abs(Number(project.nominal?.[key]) - record.valueMm) < .0005;
+      return <li key={key}><span>{title}</span><strong>{Number.isFinite(record.valueMm) ? record.valueMm.toFixed(2) + ' mm' : '待复测'}</strong><small>{status}</small>
+        {current && calibrationCurrent && <div><small>{record.planeConfirmed ? '确认前请核对字段测点口径。' : '同平面尚待确认。'} 当前标称 {project.nominal?.[key] || '未录入'} mm</small><button type="button" className="button light full" disabled={applied || !record.planeConfirmed || record.extrapolated} onClick={() => applyMeasurement(key)}>{applied ? '已带入 · 模型待复测' : '确认带入标称尺寸'}</button></div>}
+      </li>;
     })}</ul>}
     <details className="workspace-details grid-capture-guide">
       <summary>网格与单反拍摄说明</summary>

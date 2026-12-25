@@ -9,7 +9,7 @@ import { siteBase } from './security.mjs'
 export const channels = {
   site: '独立站', taobao: '淘宝天猫', jd: '京东', pdd: '拼多多', douyin: '抖音',
 }
-const keys = ['name', 'sku', 'color', 'category', 'description', 'price', 'dimensions', 'verified', 'fitMin', 'fitMax', 'fitPenalty', 'cover', 'model', 'modelPreview', 'images', 'colors', 'modelMap', 'snapshot', 'componentMap', 'validation', 'renders', 'isNew', 'catalogOpen', 'channelFields']
+const keys = ['name', 'sku', 'color', 'category', 'description', 'price', 'dimensions', 'verified', 'fitMin', 'fitMax', 'fitPenalty', 'cover', 'model', 'modelPreview', 'tryOnOverlay', 'images', 'colors', 'modelMap', 'snapshot', 'componentMap', 'validation', 'renders', 'isNew', 'catalogOpen', 'channelFields']
 const dims = ['a', 'b', 'dbl', 'temple', 'width']
 const sampleUrl = /^\/samples\/[a-zA-Z0-9/_-]+\.[a-zA-Z0-9]+$/
 const uploadUrl = /^\/api\/assets\/(asset-[a-f0-9-]+)$/
@@ -49,10 +49,11 @@ function draftFields(body, previous = {}) {
   fields.verified = fields.verified === true && dims.every(key => fields.dimensions[key] > 0)
   fields.isNew = fields.isNew === true
   fields.catalogOpen = fields.catalogOpen === true
-  for (const key of ['cover', 'model', 'modelPreview']) {
+  for (const key of ['cover', 'model', 'modelPreview', 'tryOnOverlay']) {
     fields[key] = label(fields[key], 400)
     if (fields[key] && !localAsset(fields[key])) fail(400, '商品素材请从工作台上传或选择样例')
   }
+  if (fields.modelMap?.tryOnOverlay && !localAsset(fields.modelMap.tryOnOverlay)) fail(400, '试戴素材请从工作台上传或选择样例')
   if (fields.modelPreview && !fields.model) fail(400, '需先关联原始 3D 模型')
   if (fields.modelPreview && sampleUrl.test(fields.modelPreview) && !fields.modelPreview.endsWith('.glb')) fail(400, '移动端预览需为 GLB')
   fields.images = Array.isArray(fields.images) ? fields.images.slice(0, 30).map(image => ({
@@ -91,24 +92,52 @@ export function describeSku(row) {
   }
 }
 
-export function saveSku(storeId, body, existing) {
-  storeFor(storeId)
+function writeSku(storeId, body, existing) {
   const fields = draftFields(body, existing ? parse(existing.draft) : {})
   const stock = Object.hasOwn(body, 'stock') ? whole(body.stock, '库存', 0, 1_000_000) : existing?.stock || 0
   const skuId = existing?.id || id('sku')
   const source = existing?.source_store || storeId
   const snapshotDraft = { ...fields, storeId, sourceStoreId: source, skuId }
-  tx(() => {
-    const collision = get('SELECT id FROM sku WHERE store=? AND code=? AND id!=?', storeId, fields.sku, skuId)
-    if (collision) fail(409, '本店已存在同编码 SKU')
-    if (stock < reserved(skuId)) fail(409, '库存低于待支付订单占用量')
-    if (existing) {
-      run('UPDATE sku SET code=?,stock=?,draft=?,updated=? WHERE id=?', fields.sku, stock, json(snapshotDraft), now(), skuId)
-      return
-    }
+  const collision = get('SELECT id FROM sku WHERE store=? AND code=? AND id!=?', storeId, fields.sku, skuId)
+  if (collision) fail(409, '本店已存在同编码 SKU')
+  if (stock < reserved(skuId)) fail(409, '库存低于待支付订单占用量')
+  if (existing) {
+    run('UPDATE sku SET code=?,stock=?,draft=?,updated=? WHERE id=?', fields.sku, stock, json(snapshotDraft), now(), skuId)
+  } else {
     run('INSERT INTO sku VALUES(?,?,?,?,?,?,?,?,?)', skuId, storeId, source, null, fields.sku, stock, json(snapshotDraft), now(), now())
-  })
+  }
+  return skuId
+}
+
+export function saveSku(storeId, body, existing) {
+  storeFor(storeId)
+  const skuId = tx(() => writeSku(storeId, body, existing))
   return describeSku(skuFor(skuId))
+}
+
+export function syncWorkbenchSku(storeId, body) {
+  storeFor(storeId)
+  if (!body?.production || typeof body.production !== 'object' || Array.isArray(body.production)) fail(400, '工作台商品资料无效')
+  const code = label(body.production.sku, 64)
+  const projectId = label(body.projectId, 100)
+  if (!projectId) fail(400, '工作台款式编号缺失')
+  const productionKeys = ['name', 'sku', 'color', 'category', 'dimensions', 'verified', 'cover', 'model', 'modelPreview', 'tryOnOverlay', 'images', 'modelMap', 'snapshot', 'componentMap', 'validation', 'renders']
+  const commerceKeys = ['price', 'stock', 'fitMin', 'fitMax', 'fitPenalty', 'isNew', 'catalogOpen']
+  const skuId = tx(() => {
+    const linked = body.skuId ? get('SELECT * FROM sku WHERE id=?', body.skuId) : null
+    if (linked && linked.store !== storeId) fail(403, '当前门店无法同步此 SKU')
+    const existing = linked || get('SELECT * FROM sku WHERE store=? AND code=?', storeId, code)
+    const production = Object.fromEntries(productionKeys.filter(key => Object.hasOwn(body.production, key)).map(key => [key, body.production[key]]))
+    const explicitCommerce = body.commerce && typeof body.commerce === 'object' && !Array.isArray(body.commerce) ? body.commerce : {}
+    const defaults = !existing && body.initialCommerce && typeof body.initialCommerce === 'object' && !Array.isArray(body.initialCommerce) ? body.initialCommerce : {}
+    const commerceInput = { ...defaults, ...explicitCommerce }
+    const commerce = Object.fromEntries(commerceKeys.filter(key => Object.hasOwn(commerceInput, key)).map(key => [key, commerceInput[key]]))
+    const fields = draftFields({ ...production, ...commerce }, existing ? parse(existing.draft) : {})
+    collectVersionAssets(fields, existing || { store: storeId, source_sku: null })
+    return writeSku(storeId, { ...production, ...commerce }, existing)
+  })
+  const sku = describeSku(skuFor(skuId))
+  return { sku, savedAt: sku.updated, projectId }
 }
 
 export function catalogFor(storeId) {
@@ -146,7 +175,7 @@ function mediaId(url) {
 }
 
 function collectVersionAssets(snapshot, row) {
-  const media = [snapshot.cover, snapshot.model, snapshot.modelPreview, ...snapshot.images.map(i => i.url)]
+  const media = [snapshot.cover, snapshot.model, snapshot.modelPreview, snapshot.tryOnOverlay, snapshot.modelMap?.tryOnOverlay, ...snapshot.images.map(i => i.url)]
   return [...new Set(media.map(mediaId).filter(Boolean))].map(assetId => {
     const asset = get('SELECT * FROM asset WHERE id=?', assetId)
     if (!asset) fail(400, '确认失败，商品引用的原始素材已不存在')
@@ -208,7 +237,8 @@ export function productFor(row) {
     description: snapshot.description, price: snapshot.price, stock: available({ id: row.sku_id, stock: row.stock }),
     isNew: snapshot.isNew, dimensions: snapshot.dimensions, verified: snapshot.verified,
     fitMin: snapshot.fitMin, fitMax: snapshot.fitMax, fitPenalty: snapshot.fitPenalty,
-    colors: snapshot.colors, modelMap: snapshot.modelMap, snapshot: snapshot.snapshot,
+    colors: snapshot.colors, modelMap: snapshot.modelMap ? { ...snapshot.modelMap, tryOnOverlay: releaseAsset(row.id, snapshot.modelMap.tryOnOverlay) } : null, snapshot: snapshot.snapshot,
+    tryOnOverlay: releaseAsset(row.id, snapshot.tryOnOverlay || snapshot.modelMap?.tryOnOverlay),
     cover: releaseAsset(row.id, snapshot.cover), model: releaseAsset(row.id, snapshot.model),
     modelPreview: releaseAsset(row.id, snapshot.modelPreview),
     images: snapshot.images.map(image => ({ ...image, url: releaseAsset(row.id, image.url) })),
@@ -234,6 +264,7 @@ export function isPublishedSample(url) {
         json_extract(v.snapshot, '$.cover'),
         json_extract(v.snapshot, '$.model'),
         json_extract(v.snapshot, '$.modelPreview'),
+        json_extract(v.snapshot, '$.tryOnOverlay'),
         json_extract(v.snapshot, '$.modelMap.tryOnOverlay')
       )
       OR EXISTS (
@@ -271,7 +302,7 @@ export async function zipFor(req, version, releaseId, channel) {
   const snapshot = version.snapshot
   const zip = new AdmZip()
   const inventory = []
-  const media = [snapshot.model, snapshot.cover, ...snapshot.images.map(image => image.url)].filter(Boolean)
+  const media = [snapshot.model, snapshot.cover, snapshot.tryOnOverlay, snapshot.modelMap?.tryOnOverlay, ...snapshot.images.map(image => image.url)].filter(Boolean)
   let index = 0
   for (const url of new Set(media)) {
     const item = readMedia(url)
