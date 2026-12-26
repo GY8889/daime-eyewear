@@ -9,6 +9,7 @@ import SubjectEditor from './SubjectEditor.jsx';
 import {extractSubject,subjectFor} from './subject-photo.js';
 import {detectLensContour} from './lens-contour.js';
 import {previewPhotoModel} from './photo-model.js';
+import ProjectPicker from './ProjectPicker.jsx';
 
 const ModelViewer = lazy(() => import('./ModelViewer.jsx'));
 const StoreAdmin = lazy(() => import('./StoreAdmin.jsx'));
@@ -167,6 +168,7 @@ export default function App() {
       setWorkbenchAccess('checking');
       setStepAvailable(false);
       setShowNew(false);
+      setProjectMenu(false);
       setHelp(false);
       setToast('');
     };
@@ -280,6 +282,8 @@ export default function App() {
     setProjectId(p.id);
     setExternalOpen(false);
     setSelected(p.assets.find(a=>a.main)?.id || p.assets[0]?.id || '');
+    setFilter('全部');
+    setAssetMenu(false);
     setStage(0);
     setMaterialsOpen(true);
     setShowOriginal(false);
@@ -628,10 +632,8 @@ export default function App() {
           <div className="title-row"><h1>{project.name}</h1><span className={'status-pill '+(project.release?'done':'')}>{project.release?<Check size={13}/>:<span/>}{project.release?'已有发布版本':'编辑中'}</span></div>
           <p>{project.color || '待录入颜色'}<span>·</span>{project.category || '待归类'}<span>·</span>款号 {project.sku}</p></div>
         <div className="heading-actions">
-          <div className="project-switch"><button className="button" disabled={busy || changingTab} onClick={()=>setProjectMenu(n=>!n)}><LayoutGrid size={16}/>切换款式<ChevronDown size={13}/></button>
-            {projectMenu && <div className="popover"><strong>工作台款式</strong>{projects.map(p=><button key={p.id} className={p.id===project.id?'selected':''} onClick={()=>selectProject(p)}>{p.name}<small>{p.sku}</small></button>)}<strong>独立图纸演示</strong>{exampleDrawings.map(e=><button key={e.id} onClick={()=>addExample(e)}>{e.name}</button>)}<button onClick={()=>{setProjectMenu(false);setShowNew(true);}}><Plus size={15}/>新建款式</button></div>}
-          </div>
-          <button className="button button-primary" onClick={()=>openStep(4)}><Aperture size={17}/>渲染出图</button>
+          <button className="button" aria-haspopup="dialog" disabled={busy || changingTab} onClick={()=>setProjectMenu(true)}><LayoutGrid size={16}/>切换款式</button>
+          <button className="button button-primary" disabled={busy || changingTab} onClick={()=>setShowNew(true)}><Plus size={17}/>新建款式</button>
         </div>
       </div>
       <nav className="step-nav" aria-label="工作台步骤">
@@ -742,6 +744,7 @@ export default function App() {
     </main>}
     {toast && <div className="toast" role="status">{toast}<button className="icon-button" aria-label="关闭提示" onClick={()=>setToast('')}><X size={16}/></button></div>}
     {help && <Help close={()=>setHelp(false)}/>}
+    {projectMenu && <ProjectPicker projects={projects} examples={exampleDrawings} currentId={project.id} storeId={storeId} onChoose={selectProject} onExample={addExample} onClose={()=>setProjectMenu(false)} onCreate={()=>{setProjectMenu(false);setShowNew(true);}}/>}
     {showNew && <div className="modal-backdrop" onClick={()=>setShowNew(false)}><form className="dialog" onSubmit={addProject} onClick={e=>e.stopPropagation()}><div className="dialog-heading"><h2>新建款式</h2><button className="icon-button" type="button" aria-label="关闭" onClick={()=>setShowNew(false)}><X size={18}/></button></div><label>款式名称<input autoFocus value={newName} onChange={e=>setNewName(e.target.value)} maxLength="45" required placeholder="输入款式名称"/></label><button className="button button-primary">创建草稿</button></form></div>}
   </div>;
 }

@@ -22,9 +22,14 @@ try {
  await editor.waitFor();
  assert.equal(await editor.getByLabel('SKU 编码',{exact:true}).inputValue(),'DM-M02');
  await closeDialog();
- await page.getByRole('searchbox',{name:'搜索商品 SKU'}).fill('DM-M02');
+ const listing=name=>page.getByRole('group',{name:'顾客店铺上架状态'}).getByRole('button',{name});
+ const search=page.getByRole('searchbox',{name:'搜索商品 SKU'});
+ await listing(/^待上架/).click();
+ await page.getByText('暂无待上架商品',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'清除筛选',exact:true}).click();
+ await search.fill('ＤＭ－Ｍ０２ 枪灰');
  assert.equal(await page.locator('.sa-sku-table tbody tr').count(),1);
- await page.getByRole('searchbox',{name:'搜索商品 SKU'}).fill('');
+ await search.fill('');
  await disclosure('筛选与排序');
  for(const value of ['new','ready','stock','all']) await page.getByLabel('货品标签',{exact:true}).selectOption(value);
  await page.getByLabel('排序',{exact:true}).selectOption('price');
@@ -44,6 +49,9 @@ try {
  await fresh.getByRole('button',{name:'保存 SKU 草稿',exact:true}).click();
  await page.getByText('SKU 已保存',{exact:true}).waitFor();
  const row=page.locator('.sa-sku-table tbody tr').filter({hasText:'UI-ACCEPT'});
+ await row.waitFor();
+ assert.equal(await listing(/^待上架/).getAttribute('aria-pressed'),'true');
+ assert.equal(await page.locator('.sa-sku-table tbody tr').count(),1);
  await row.getByRole('button',{name:'编辑',exact:true}).click();
  const edit=page.getByRole('dialog',{name:'编辑 SKU'});
  await disclosure('发布渠道和商品资质',edit);
@@ -52,6 +60,8 @@ try {
  await edit.getByRole('link',{name:'打开发布商品',exact:true}).waitFor();
  assert.equal(await edit.locator('.sa-release li').count(),5);
  await closeDialog();
+ assert.equal(await listing(/^已上架/).getAttribute('aria-pressed'),'true');
+ await row.getByText('已上架 · V1',{exact:true}).waitFor();
  await section('发布记录').click();
  await page.locator('.sa-table tbody tr').filter({hasText:'UI-ACCEPT'}).first().waitFor();
  assert.equal(await page.locator('.sa-table tbody tr').filter({hasText:'UI-ACCEPT'}).count(),5);

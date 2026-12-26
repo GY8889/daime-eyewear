@@ -19,7 +19,7 @@ const note = text => page.getByRole('status').filter({hasText:text});
 const assertText = async text => page.getByText(text,{exact:false}).first().waitFor({timeout:20000});
 const switchProject = async text => {
   await page.getByRole('button',{name:'切换款式'}).click();
-  await page.locator('.popover').getByRole('button',{name:text}).click();
+  await page.getByRole('dialog',{name:'工作台款式'}).getByRole('button',{name:text}).click();
 };
 function localTipGlb() {
   const vertices=Buffer.alloc(48);
@@ -46,6 +46,26 @@ function localTipGlb() {
 try {
   await page.goto(base+'/workbench#workbench');
   await page.getByRole('heading',{name:'板材太阳款'}).waitFor();
+  const switchButton = page.getByRole('button',{name:'切换款式',exact:true});
+  await page.locator('.asset-tabs').getByRole('button',{name:'3D',exact:true}).click();
+  await switchButton.click();
+  const picker = page.getByRole('dialog',{name:'工作台款式'});
+  const search = picker.getByRole('searchbox',{name:'搜索款名或款号'});
+  assert.equal(await picker.getByRole('button',{name:/板材太阳款/}).getAttribute('aria-current'),'true');
+  await search.fill('不存在的镜架');
+  await picker.getByRole('status').getByText('没有找到匹配的款式').waitFor();
+  await picker.getByRole('button',{name:'清除搜索'}).click();
+  await search.fill('ｄｗ５８７７');
+  await picker.getByRole('button',{name:/DW5877 实拍资料.*17 项素材.*工作台草稿/}).click();
+  await page.getByRole('heading',{name:'DW5877 实拍资料'}).waitFor();
+  assert.equal(await page.locator('.asset-row').count(),17);
+  await switchButton.click();
+  await search.fill('xinadu');
+  await picker.getByRole('button',{name:/XINADU-2.*外部参考/}).waitFor();
+  await search.press('Escape');
+  await picker.waitFor({state:'hidden'});
+  assert.equal(await switchButton.evaluate(button=>button===document.activeElement),true);
+  await switchProject('板材太阳款');
   await page.getByRole('button',{name:'查看原图',exact:true}).first().click();
   await page.locator('.photo-surface img.canvas-base').evaluate(img=>img.decode());
   await page.screenshot({path:screenshots+'/workbench.png',fullPage:true});
@@ -229,6 +249,18 @@ try {
   await assertText('板材太阳款');
   await page.screenshot({path:screenshots+'/store-admin.png',fullPage:true});
   assert.deepEqual(errors,[]);
+  const mobile = await browser.newPage({viewport:{width:390,height:760},isMobile:true,hasTouch:true});
+  await mobile.goto(base+'/workbench#workbench');
+  await mobile.getByRole('button',{name:'切换款式',exact:true}).tap();
+  const mobilePicker = mobile.getByRole('dialog',{name:'工作台款式'});
+  assert.equal(await mobilePicker.evaluate(dialog=>dialog.getBoundingClientRect().right<=innerWidth),true);
+  await mobilePicker.getByRole('button',{name:/XINADU-2.*外部参考/}).tap();
+  await mobile.getByRole('heading',{name:'XINADU-2 · 外部 3D'}).waitFor();
+  assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth===innerWidth),true);
+  await mobile.getByRole('button',{name:'新建款式',exact:true}).tap();
+  await mobile.getByLabel('款式名称',{exact:true}).waitFor();
+  await mobile.close();
+  console.log('Workbench project picker passed search, asset state, keyboard dismissal and mobile selection.');
   console.log('Studio browser acceptance passed.');
 } catch(error) {
   await page.screenshot({path:screenshots+'/studio-current-failure.png',fullPage:true}).catch(()=>{});

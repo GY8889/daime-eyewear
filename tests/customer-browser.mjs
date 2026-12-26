@@ -7,6 +7,29 @@ if (!base) throw new Error('Set BROWSER_BASE_URL to an isolated demo server. Thi
 const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'msedge', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 try {
   await mkdir(screenshots, { recursive: true });
+  const quickContext = await browser.newContext({ ...devices['iPhone 13'] });
+  const quickPage = await quickContext.newPage();
+  const quickWrites = [];
+  quickPage.on('request', request => {
+    if (request.method() === 'POST') quickWrites.push(request.url());
+  });
+  await quickPage.goto(base);
+  await quickPage.getByRole('link', { name: '进入顾客店铺' }).click();
+  await quickPage.locator('.cu-product-card').filter({ hasText: '金属款' })
+    .getByRole('button', { name: '立即试戴' }).click();
+  await quickPage.getByRole('heading', { name: '试戴 金属款' }).waitFor();
+  await quickPage.locator('input[type=file]').setInputFiles('public/portraits/angle.jpg');
+  await quickPage.getByText('已定位面部，可微调镜架', { exact: true }).waitFor({ timeout: 45000 });
+  await quickPage.getByRole('button', { name: '加入候选试戴' }).click();
+  await quickPage.getByRole('button', { name: '换款试戴' }).click();
+  await quickPage.locator('.cu-product-card').filter({ hasText: '板材太阳款' })
+    .getByRole('button', { name: '立即试戴' }).click();
+  await quickPage.getByRole('heading', { name: '试戴 板材太阳款' }).waitFor();
+  await quickPage.getByText('已定位面部，可微调镜架', { exact: true }).waitFor({ timeout: 45000 });
+  assert.equal(await quickPage.getByRole('button', { name: '上传照片' }).getAttribute('aria-pressed'), 'true');
+  await quickPage.getByRole('button', { name: '候选试戴 1/5' }).waitFor();
+  assert.deepEqual(quickWrites, []);
+  await quickContext.close();
   const context = await browser.newContext({ ...devices['iPhone 13'], acceptDownloads: true });
   const page = await context.newPage();
   const consoleErrors = [];

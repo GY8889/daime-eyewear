@@ -69,6 +69,8 @@ export default function Customer({ onNavigate }) {
   const [shared, setShared] = useState(null);
   const [checkedShares, setCheckedShares] = useState({});
   const [buyMessage, setBuyMessage] = useState('');
+  // 换款试戴时沿用同一张照片，离开顾客页面即释放文件引用。
+  const lastTryOnPhoto = useRef(null);
 
   useEffect(() => {
     customerDraft = { photos, cart, measurement, card };
@@ -107,10 +109,10 @@ export default function Customer({ onNavigate }) {
     return () => { active = false; };
   }, [route]);
 
-  const navigate = (path) => {
+  const navigate = (path, nextPanel = 'product') => {
     history.pushState({}, '', path);
     setRoute(path);
-    setPanel('product');
+    setPanel(nextPanel);
     window.scrollTo({ top: 0 });
   };
 
@@ -185,14 +187,14 @@ export default function Customer({ onNavigate }) {
     </header>
     <div className="cu-content">
       {panel !== 'product' && <button className="cu-back" type="button" onClick={() => switchPanel('product')}><ArrowLeft size={17}/> 返回商品</button>}
-      {panel === 'product' && !store && !product && (
+      {(panel === 'product' || panel === 'tryon') && !store && !product && (
         <div className="cu-empty"><Glasses size={34}/><h2>{currentError ? '暂时无法打开商品' : '正在打开门店'}</h2>
           {currentError && <><p>{currentError}</p><NavButton onClick={() => navigate('/shop/main')}>返回门店</NavButton></>}
         </div>
       )}
       {panel === 'product' && store && <Storefront store={store} products={viewState.products} measurement={measurement}
         invite={refCode && !checkedShares[route]} visitState={visitState} onVisit={verifyVisit}
-        onProduct={p => { verifyVisit(); navigate('/p/' + p.id + (refCode ? '?ref=' + encodeURIComponent(refCode) : '')); }}/>}
+        onProduct={(p, nextPanel) => { verifyVisit(); navigate('/p/' + p.id + (refCode ? '?ref=' + encodeURIComponent(refCode) : ''), nextPanel); }}/>}
       {panel === 'product' && product && <>
         {(shareCode || refCode) && <div className="cu-shared">
           {shared?.error ? <Notice>{shared.error}</Notice> : <>
@@ -206,7 +208,8 @@ export default function Customer({ onNavigate }) {
           openFit={() => { verifyVisit(); switchPanel('tryon'); }} back={() => navigate(shopRoute)}/>
       </>}
       {panel === 'tryon' && product && <TryOn key={product.id} product={product} measurement={measurement}
-        onMeasure={setMeasurement} onAdd={(url, replaceAt) => {
+        startingPhoto={lastTryOnPhoto.current} onPhotoOpened={photo => { lastTryOnPhoto.current = photo; }}
+        changeProduct={() => navigate(shopRoute)} onMeasure={setMeasurement} onAdd={(url, replaceAt) => {
           const item = { id: globalThis.crypto?.randomUUID?.() || String(Date.now() + Math.random()), releaseId: product.id, label: product.name + ' · ' + product.color, url };
           setCandidates(previous => {
             const result = [...previous];
@@ -244,14 +247,21 @@ function Storefront({ store, products = [], measurement, invite, visitState, onV
     {options.length === 0 && <div className="cu-empty">该系列当前没有已发布商品。</div>}
     <div className="cu-product-grid">{options.map(p => {
       const fit = fitScore(p, measurement);
-      return <button className="cu-product-card" type="button" key={p.id} onClick={() => onProduct(p)}>
-        <div className="cu-product-image">{p.cover ? <img src={p.cover} alt={p.name}/> : <Glasses size={58}/>}</div>
-        <div className="cu-product-card-body">
-          <small>{p.category} · {p.color}</small><strong>{p.name}</strong><span>{productSpec(p)}</span>
-          {measurement && <span>{fit.score === null ? fit.reason : `匹配 ${fit.score} · ${fit.reason}`}</span>}
-          <div><b>{yuan(p.price)}</b><ChevronRight size={19}/></div>
+      return <article className="cu-product-card" key={p.id}>
+        <button className="cu-product-open" type="button" onClick={() => onProduct(p)}>
+          <div className="cu-product-image">{p.cover ? <img src={p.cover} alt=""/> : <Glasses size={58}/>}</div>
+          <div className="cu-product-card-body">
+            <small>{p.category} · {p.color}</small><strong id={'shop-product-' + p.id}>{p.name}</strong><span>{productSpec(p)}</span>
+            {measurement && <span>{fit.score === null ? fit.reason : `匹配 ${fit.score} · ${fit.reason}`}</span>}
+            <div><b>{yuan(p.price)}</b><span className="cu-card-detail">详情<ChevronRight size={17}/></span></div>
+          </div>
+        </button>
+        <div className="cu-product-actions">
+          <button className="cu-button cu-neutral" type="button" aria-describedby={'shop-product-' + p.id} onClick={() => onProduct(p, 'tryon')}>
+            <ScanFace size={17}/> 立即试戴
+          </button>
         </div>
-      </button>;
+      </article>;
     })}</div>
   </>;
 }
@@ -317,7 +327,7 @@ function ProductDetail({ product, measurement, openFit, buy, back }) {
   </>;
 }
 
-function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure }) {
+function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure, startingPhoto, onPhotoOpened, changeProduct }) {
   const display = useRef(null);
   const video = useRef(null);
   const file = useRef(null);
@@ -375,7 +385,7 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure }) {
     }
   }, [tuning, camera, product, overlay, mode, calibrate]);
 
-  const startPhoto = async (url, type) => {
+  const startPhoto = async (input, type) => {
     const ticket = ++generation.current;
     stopCamera();
     setMode(type);
@@ -385,10 +395,13 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure }) {
     setCalibrate(false);
     setTuning(baseTuning);
     setStatus('正在打开照片');
+    const uploaded = typeof input !== 'string';
+    const url = uploaded ? URL.createObjectURL(input) : input;
     try {
       const image = await loadPicture(url);
       if (ticket !== generation.current) return;
       const prepared = copyFrame(image);
+      if (uploaded) onPhotoOpened(input);
       source.current = prepared;
       face.current = null;
       paintTryOn(display.current, prepared, product, null, baseTuning, overlayLive.current);
@@ -408,11 +421,14 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure }) {
       paintTryOn(display.current, prepared, product, face.current, tuningLive.current, overlayLive.current);
     } catch (error) {
       if (ticket === generation.current) setStatus(error.message);
+    } finally {
+      if (uploaded) URL.revokeObjectURL(url);
     }
   };
 
   useEffect(() => {
-    startPhoto(portraits[0][0], 'model');
+    if (startingPhoto) startPhoto(startingPhoto, 'photo');
+    else startPhoto(portraits[0][0], 'model');
   }, []);
 
   const onChooseFile = event => {
@@ -422,8 +438,7 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure }) {
     if ((!/^image\/(jpeg|png|webp|heic|heif)$/.test(value.type) && !/\.(jpe?g|png|webp|heic|heif)$/i.test(value.name)) || value.size > 25 * 1024 * 1024) {
       setStatus('请选择 25 MB 以内的照片。'); return;
     }
-    const url = URL.createObjectURL(value);
-    startPhoto(url, 'photo').finally(() => URL.revokeObjectURL(url));
+    startPhoto(value, 'photo');
   };
 
   const startCamera = async () => {
@@ -496,7 +511,10 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure }) {
   };
 
   return <section className="cu-flow">
-    <div className="cu-section-top"><div><h1>试戴 {product.name}</h1><p>{product.color} · {productSpec(product)}</p></div></div>
+    <div className="cu-section-top">
+      <div><h1>试戴 {product.name}</h1><p>{product.color} · {productSpec(product)}</p></div>
+      <NavButton icon={Glasses} onClick={changeProduct}>换款试戴</NavButton>
+    </div>
     {overlayState === 'generic' && <Notice>当前为通用镜架轮廓，商品试戴素材待补充。</Notice>}
     <div className="cu-try-grid">
       <div className="cu-fit-stage">
@@ -553,7 +571,7 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure }) {
             </div></div>}
           </div>
         </details>
-        <p className="cu-fineprint">照片和相机画面在当前页面处理。公开分享模卡时需要确认图像使用权。</p>
+        <p className="cu-fineprint">照片和相机画面在当前页面处理，换款时可继续用同一张上传照片。公开分享模卡时需确认图像使用权。</p>
       </div>
     </div>
   </section>;

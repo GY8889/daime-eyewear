@@ -62,6 +62,15 @@ function Disclosure({className = '', label, icon: Icon = MoreHorizontal, childre
 
 const skuFilters = [['all','全部'], ['new','新品'], ['ready','现货'], ['stock','库存']]
 const skuSorts = [['default','最近录入'], ['available','可售库存从高到低'], ['price','售价从低到高']]
+const skuListings = [['all','全部商品'], ['listed','已上架'], ['unlisted','待上架']]
+
+function activeRelease(row) {
+  return row.versions?.find(version => version.releaseId && version.active)
+}
+
+function searchText(value) {
+  return String(value ?? '').normalize('NFKC').toLowerCase()
+}
 
 function TextField({label, value, change, type = 'text', ...props}) {
   return <label className="sa-field"><span>{label}</span><input type={type} value={value ?? ''} onChange={event => change(event.target.value)} {...props}/></label>
@@ -204,6 +213,7 @@ export function StoreAdmin({ onLogin }) {
   const [filter, setFilter] = useState('all')
   const [sort, setSort] = useState('default')
   const [query, setQuery] = useState('')
+  const [listing, setListing] = useState('all')
   const [dialog, setDialog] = useState(null)
   const [password, setPassword] = useState('')
   const [loginId, setLoginId] = useState('admin-main')
@@ -261,7 +271,9 @@ export function StoreAdmin({ onLogin }) {
       return
     }
     setFilter('all')
+    setSort('default')
     setQuery('')
+    setListing(activeRelease(row) ? 'all' : 'unlisted')
     setDialog({kind:'sku', row})
     setMessage('已打开工作台同步的 SKU 草稿。')
   }, [requestedSku, actor?.id, store?.id, busy, openedSection, rows, isStaff])
@@ -286,6 +298,10 @@ export function StoreAdmin({ onLogin }) {
       onLogin?.(next.actor)
       setPassword('')
       selectSection('sku')
+      setListing('all')
+      setFilter('all')
+      setSort('default')
+      setQuery('')
       setDialog(null)
       setPromoFormOpen(false)
     } catch (err) { setError(err.message) }
@@ -297,22 +313,39 @@ export function StoreAdmin({ onLogin }) {
     if (dialog) setDialog(old => ({...old, row:sku}))
     setMessage('SKU 已保存')
     await load('sku', store.id)
-    if (!channels) return null
+    if (!channels) {
+      if (!skuId) {
+        setQuery('')
+        setFilter('all')
+        setListing('unlisted')
+        setSort('default')
+      }
+      return null
+    }
     const {version} = await storeRequest('sku/' + sku.id + '/confirm', 'POST', {})
     const result = await storeRequest('versions/' + version.id + '/publish', 'POST', {channels})
     await load('sku', store.id)
+    if (result.release) setListing(current => current === 'unlisted' ? 'listed' : current)
     return result
   }
 
-  const visibleSkus = (rows.skus || []).filter(row => {
-    const match = [row.name,row.sku,row.category,row.color].join(' ').toLowerCase().includes(query.trim().toLowerCase())
-    if (filter === 'new') return match && row.isNew
-    if (filter === 'ready') return match && row.available > 0
-    if (filter === 'stock') return match && row.stock > 0
-    return match
+  const skuData = rows.scopeStoreId === store?.id && rows.scopeActorId === actor?.id ? rows : {}
+  const skuRows = (skuData.skus || []).map(row => ({row, release:activeRelease(row)}))
+  const listedCount = skuRows.filter(({release}) => release).length
+  const listingCounts = {all:skuRows.length, listed:listedCount, unlisted:skuRows.length - listedCount}
+  const terms = searchText(query).trim().split(/\s+/).filter(Boolean)
+  const isFiltered = terms.length > 0 || filter !== 'all' || listing !== 'all'
+  const visibleSkus = skuRows.filter(({row, release}) => {
+    if (listing !== 'all' && (listing === 'listed') !== Boolean(release)) return false
+    const labels = searchText([row.name, row.sku, row.category, row.color].join(' '))
+    if (!terms.every(term => labels.includes(term))) return false
+    if (filter === 'new') return row.isNew
+    if (filter === 'ready') return row.available > 0
+    if (filter === 'stock') return row.stock > 0
+    return true
   })
-  if (sort === 'available') visibleSkus.sort((left, right) => right.available - left.available)
-  if (sort === 'price') visibleSkus.sort((left, right) => (left.price ?? Infinity) - (right.price ?? Infinity))
+  if (sort === 'available') visibleSkus.sort((left, right) => right.row.available - left.row.available)
+  if (sort === 'price') visibleSkus.sort((left, right) => (left.row.price ?? Infinity) - (right.row.price ?? Infinity))
 
   return <div className="sa-shell" onPointerDown={event => {
     for (const disclosure of event.currentTarget.querySelectorAll('.sa-disclosure[open]')) {
@@ -343,10 +376,15 @@ export function StoreAdmin({ onLogin }) {
 
     {isStaff && openedSection === 'sku' && <section className="sa-section">
       <header className="sa-section-head"><h2>商品 SKU</h2><button className="sa-button sa-primary" onClick={()=>setDialog({kind:'sku'})}><CirclePlus size={17}/> 新建 SKU</button></header>
+      <div className="sa-listing-nav" role="group" aria-label="顾客店铺上架状态">
+        {skuListings.map(([key,label]) => <button type="button" key={key} aria-pressed={listing === key} onClick={()=>setListing(key)}>
+          {label}{!busy && <span>{listingCounts[key]}</span>}
+        </button>)}
+      </div>
       <div className="sa-filter">
         <label className="sa-search">
           <Search size={16}/>
-          <input type="search" aria-label="搜索商品 SKU" placeholder="搜索款名、SKU 或品类" value={query} onChange={event=>setQuery(event.target.value)}/>
+          <input type="search" aria-label="搜索商品 SKU" placeholder="款名、SKU、款色" value={query} onChange={event=>setQuery(event.target.value)}/>
         </label>
         <Disclosure className="sa-filters" label="筛选与排序" icon={SlidersHorizontal} closeOnAction>
           <label className="sa-field"><span>货品标签</span>
@@ -362,39 +400,44 @@ export function StoreAdmin({ onLogin }) {
           {(filter !== 'all' || sort !== 'default') && <button type="button" className="sa-link" onClick={()=>{setFilter('all');setSort('default')}}>重置筛选与排序</button>}
         </Disclosure>
       </div>
-      {(filter !== 'all' || sort !== 'default') && <div className="sa-filter-state" aria-live="polite">
+      {!busy && (terms.length > 0 || filter !== 'all' || sort !== 'default') && <div className="sa-filter-state" aria-live="polite">
         {filter !== 'all' && <Badge>{skuFilters.find(([value]) => value === filter)?.[1]}</Badge>}
         {sort !== 'default' && <Badge>{skuSorts.find(([value]) => value === sort)?.[1]}</Badge>}
         <small>{visibleSkus.length} 款商品</small>
       </div>}
       {visibleSkus.length ? <div className="sa-table-wrap"><table className="sa-table sa-sku-table" role="table">
-        <thead role="rowgroup"><tr role="row"><th scope="col">商品</th><th scope="col">货品标签</th><th scope="col">售价</th><th scope="col">来源门店 / 发布版本</th><th scope="col">操作</th></tr></thead>
-        <tbody role="rowgroup">{visibleSkus.map(row => {
-          const latest = row.versions?.find(version=>version.releaseId && version.active)
-          return <tr key={row.id} role="row">
+        <thead role="rowgroup"><tr role="row"><th scope="col">商品</th><th scope="col">货品标签</th><th scope="col">售价</th><th scope="col">店铺状态 / 来源</th><th scope="col">操作</th></tr></thead>
+        <tbody role="rowgroup">{visibleSkus.map(({row, release}) => <tr key={row.id} role="row">
             <td role="cell" className="sa-row-title">
               <div className="sa-product">
                 {row.cover ? <img src={row.cover} alt=""/> : <Package size={30}/>}
-                <div><strong>{latest ? <a href={'/p/' + latest.releaseId} target="_blank" rel="noreferrer" title="打开 3D 详情">{row.name}</a> : row.name}</strong><small>{row.sku} · {row.color || row.category || '待补款色'}</small></div>
+                <div><strong>{release ? <a href={'/p/' + release.releaseId} target="_blank" rel="noreferrer" title="打开 3D 详情">{row.name}</a> : row.name}</strong><small>{row.sku} · {row.color || row.category || '待补款色'}</small></div>
               </div>
             </td>
             <td role="cell" className="sa-row-tags" data-label="货品标签"><div className="sa-tools">{row.isNew && <Badge mode="sa-good">新品</Badge>}<Badge mode={row.available?'sa-good':''}>{row.available?'现货':'缺货'}</Badge><Badge>库存 {row.available}</Badge></div></td>
             <td role="cell" className="sa-row-price" data-label="售价"><strong>{row.price == null ? '—' : cash(row.price)}</strong></td>
-            <td role="cell" className="sa-row-source" data-label="来源 / 版本">{row.sourceStoreId === store.id ? '本店' : '总店'} · {latest ? 'V' + latest.number : '待发布'}</td>
+            <td role="cell" className="sa-row-source" data-label="店铺状态 / 来源">
+              <Badge mode={release ? 'sa-good' : 'sa-unlisted'}>{release ? '已上架 · V' + release.number : '待上架'}</Badge>
+              <small>{row.sourceStoreId === store.id ? '本店' : '总店'}</small>
+            </td>
             <td role="cell" className="sa-row-actions"><div className="sa-tools">
               <button type="button" className="sa-link" onClick={()=>setDialog({kind:'sku',row})}>编辑</button>
-              {latest && <Disclosure label="更多" closeOnAction>
-                <a href={'/p/' + latest.releaseId} target="_blank" rel="noreferrer">3D 详情 <ChevronRight size={14}/></a>
-                <a href={'/api/public/releases/' + latest.releaseId + '/qr.png'} download>下载二维码</a>
-                <a href={'/api/public/releases/' + latest.releaseId + '/package.zip'} download>下载商品包</a>
+              {release && <Disclosure label="更多" closeOnAction>
+                <a href={'/p/' + release.releaseId} target="_blank" rel="noreferrer">3D 详情 <ChevronRight size={14}/></a>
+                <a href={'/api/public/releases/' + release.releaseId + '/qr.png'} download>下载二维码</a>
+                <a href={'/api/public/releases/' + release.releaseId + '/package.zip'} download>下载商品包</a>
               </Disclosure>}
             </div></td>
-          </tr>
-        })}</tbody>
-      </table></div> : !busy && <Empty>当前没有符合筛选条件的 SKU</Empty>}
-      {Boolean(rows.catalog?.length) && <div className="sa-catalog">
+          </tr>)}</tbody>
+      </table></div> : !busy && <Empty>
+        {isFiltered ? <div className="sa-empty-filter">
+          <span>{terms.length || filter !== 'all' ? '没有符合条件的商品' : listing === 'unlisted' ? '暂无待上架商品' : '暂无已上架商品'}</span>
+          <button type="button" className="sa-link" onClick={()=>{setListing('all');setQuery('');setFilter('all');setSort('default')}}>清除筛选</button>
+        </div> : '本店暂无商品，可新建 SKU 或从产品工作台保存到门店。'}
+      </Empty>}
+      {Boolean(skuData.catalog?.length) && <div className="sa-catalog">
         <h2>上级开放目录</h2>
-        <div className="sa-card-grid">{rows.catalog.map(row => <article className="sa-catalog-card" key={row.id}>
+        <div className="sa-card-grid">{skuData.catalog.map(row => <article className="sa-catalog-card" key={row.id}>
           {row.cover && <img src={row.cover} alt=""/>}<div><strong>{row.name}</strong><small>{row.sku} · V{row.versionNumber}</small></div>
           <button className="sa-button" disabled={row.selected} onClick={()=>modify(()=>storeRequest('catalog/' + row.id + '/select','POST',{storeId:store.id}),'已加入本店草稿')}>{row.selected?'已选品':'选入草稿'}</button>
         </article>)}</div>

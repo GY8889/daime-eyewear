@@ -58,12 +58,33 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
 .heading-actions .button {min-height:40px;padding:8px 13px}
 .button.light {background:#fbfcf8;border-color:#e5ebdd}
 .button.full {width:100%;margin-top:4px}
-.project-switch {position:relative}
-.popover {position:absolute;right:0;top:calc(100% + 7px);z-index:10;width:225px;background:white;box-shadow:0 15px 36px #12231025;border:1px solid var(--line);border-radius:10px;padding:7px}
-.popover>strong {display:block;font-size:11px;color:var(--muted);padding:6px 8px 4px}
-.popover button {display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;gap:5px;border:0;background:transparent;padding:7px 8px;border-radius:6px;font-size:12px}
-.popover button.selected,.popover button:hover {background:#edf4e7}
-.popover small {color:var(--muted)}
+.project-picker {width:min(calc(100% - 28px),570px);max-height:calc(100dvh - 28px);margin:auto;padding:0;border:1px solid var(--line);border-radius:16px;background:var(--paper);color:var(--dark);box-shadow:0 18px 80px #0b230844;overflow:hidden}
+.project-picker::backdrop {background:#14251682}
+.project-picker-inner {display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;max-height:inherit}
+.project-picker-heading {display:flex;justify-content:space-between;align-items:center;padding:14px 18px 8px}
+.project-picker-heading h2 {font-size:19px}
+.project-picker-heading .icon-button {min-height:36px;min-width:36px}
+.project-picker-search {display:flex;align-items:center;gap:9px;margin:0 18px 12px;padding-inline:11px;border:1px solid #dfe5da;border-radius:9px;color:#60745d;background:#f8faf6}
+.project-picker-search:focus-within {outline:2px solid #7f965f;outline-offset:1px}
+.project-picker-search>svg {flex:none}
+.project-picker-search input {width:100%;min-width:0;padding:11px 0;font-size:16px;color:var(--dark);border:0;background:transparent;outline:none}
+.project-picker-list {padding:2px 18px 12px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.project-option {display:grid;grid-template-columns:72px minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;min-height:62px;margin-bottom:5px;padding:6px 9px 6px 6px;border:1px solid transparent;border-radius:9px;background:transparent;text-align:left;color:inherit}
+.project-option:hover {background:#f3f7ee}
+.project-option[aria-current=true] {background:#edf5e5;border-color:#d8e6ce}
+.project-option-thumb {width:72px;height:47px;display:grid;place-items:center;overflow:hidden;border-radius:7px;background:#f0f3ea;color:#657c59}
+.project-option-thumb>svg,.project-option-thumb>img {grid-area:1/1}
+.project-option-thumb img {width:100%;height:100%;object-fit:contain;background:#f0f3ea}
+.project-option-name {min-width:0;display:grid;gap:3px}
+.project-option-name strong {font-size:14px;overflow-wrap:anywhere}
+.project-option-name small,.project-option-state {font-size:11px;color:#536750}
+.project-option-state {display:flex;align-items:center;gap:5px;white-space:nowrap}
+.project-option-state svg {color:#52733f}
+.project-picker-references {margin-top:12px;padding-top:11px;border-top:1px solid var(--line)}
+.project-picker-references h3 {margin:0 0 4px 7px;font-size:12px;font-weight:650;color:var(--muted)}
+.project-picker-empty {display:grid;justify-items:center;gap:10px;padding:26px 10px;color:var(--muted);font-size:13px}
+.project-picker-footer {display:flex;justify-content:flex-end;padding:10px 18px 13px;border-top:1px solid var(--line)}
+.project-picker-footer .button {min-height:40px}
 .step-nav {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:7px;gap:7px;margin-bottom:16px}
 .step-nav button {width:100%;min-height:51px;display:flex;align-items:center;gap:11px;text-align:left;border:1px solid transparent;background:transparent;border-radius:8px;padding:6px 11px;position:relative}
 .step-nav button.active {background:#eef5e5;border-color:#dce8d0}
@@ -278,13 +299,19 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
   .home-label-compact {display:inline}
   .shell-user {padding:3px;border:0}
   .workspace {padding:13px 8px}
-  .work-heading {align-items:end;margin-bottom:12px}
-  .title-row {gap:4px}
-  .title-row h1 {font-size:22px}
-  .heading-actions .button {font-size:10px;padding:4px;gap:3px;min-height:29px}
-  .heading-actions .button svg {width:12px}
-  .heading-actions {gap:4px}
-  .work-heading p {font-size:9px;gap:3px}
+  .work-heading {flex-direction:column;align-items:stretch;gap:9px;margin-bottom:12px}
+  .title-row {gap:6px;flex-wrap:wrap}
+  .title-row h1 {font-size:22px;overflow-wrap:anywhere}
+  .heading-actions .button {font-size:12px;padding:5px 10px;min-height:42px}
+  .heading-actions {gap:6px}
+  .work-heading p {font-size:11px;gap:5px;flex-wrap:wrap}
+  .project-picker-heading,.project-picker-footer {padding-inline:12px}
+  .project-picker-search {margin-inline:12px}
+  .project-picker-list {padding-inline:10px}
+  .project-option {grid-template-columns:53px minmax(0,1fr) auto;min-height:57px;gap:8px;padding-right:6px}
+  .project-option-thumb {width:53px;height:40px}
+  .project-option-name strong {font-size:13px}
+  .project-option-name small,.project-option-state {font-size:10px}
   .step-nav {gap:3px;margin-bottom:8px;padding:4px}
   .step-nav button {display:grid;justify-items:center;gap:3px;padding:4px 1px;min-height:45px;text-align:center}
   .step-caption strong {font-size:9px}
