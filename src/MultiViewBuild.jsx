@@ -75,6 +75,7 @@ export default function MultiViewBuild({ project, update, onModel, onUpload, aut
 
   const used = project.modelProvenance?.views || [];
   const drift = project.modelProvenance?.sourceChanged;
+  const details = project.modelProvenance?.quality?.detailApproximation;
   const automatic = new Map(drift ? [] : used.filter(item=>item.inferredView && item.uses?.length)
     .map(item=>[item.assetId,item.inferredView]));
   const viewFor = photo => automatic.get(photo.id) || photo.view;
@@ -121,6 +122,8 @@ export default function MultiViewBuild({ project, update, onModel, onUpload, aut
     {current && !drift && project.modelProvenance.quality && <p className="muted">
       {!project.modelProvenance.quality.frontOutline && '镜圈外沿为估算。'}
       {!project.modelProvenance.quality.fullProfile && '未覆盖的镜腿视角仍为估算。'}
+      {details && (details.nose || details.hinges>0) && 
+        [details.nose && '鼻托',details.hinges>0 && '铰链接缝'].filter(Boolean).join('、')+'已作外观补充。'}
     </p>}
     {photos.length > 0 && <details className="workspace-details multiview-details">
       <summary>核对照片角度</summary>

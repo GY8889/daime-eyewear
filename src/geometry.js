@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 function material(color, settings = {}) {
   return new T.MeshPhysicalMaterial({color, roughness:.35, metalness:.1, ...settings});
@@ -171,7 +172,7 @@ function sweptTemple(path, from, to, steps, radii, finish, name) {
   return mesh;
 }
 
-function addProfiledTemple(group, label, sign, anchor, parameters, profile, finish, tipFinish, replacement) {
+function addProfiledTemple(group, label, sign, anchor, parameters, profile, finish, tipFinish, replacement, jointFinish) {
   const join = Number.isFinite(profile?.tipStart) ? T.MathUtils.clamp(profile.tipStart,.5,.95) : .82;
   const side = profile?.side?.length>1 ? profile.side
     : [[0,0],[.56,-.5],[.82,-parameters.bend*.26],[1,-parameters.bend]];
@@ -188,16 +189,63 @@ function addProfiledTemple(group, label, sign, anchor, parameters, profile, fini
   const tipWidth = (replacement?.width || 3.1)/2;
   const projectedHeight=t=>profile?.height || !profile?.heights ? height : profileValue(profile.heights,t)/2;
   const projectedWidth=t=>profile?.widths ? profileValue(profile.widths,t)/2 : null;
+  if (jointFinish) {
+    const length=T.MathUtils.clamp(parameters.depth*1.05,2.1,5.2);
+    const width=T.MathUtils.clamp((projectedWidth(.025) || 1.18)*2+.4,1.7,4);
+    const height=T.MathUtils.clamp(projectedHeight(.025)*2+.25,2,5);
+    const center=path(Math.min(.04,length/(2*parameters.temple)));
+    const joint=new T.Mesh(new RoundedBoxGeometry(width,height,length,2,.46),jointFinish);
+    joint.position.copy(center);
+    joint.quaternion.setFromUnitVectors(vec(0,0,1),path(.033).sub(anchor).normalize());
+    joint.name='JointExterior_'+label;
+    group.add(joint);
+  }
   const arm = sweptTemple(path,0,join,44,t=>[
     projectedWidth(t*join) ?? T.MathUtils.lerp(1.2,1.08,t),projectedHeight(t*join),
   ],finish,'Temple_'+label);
   arm.userData.hingeZ = anchor.z;
-  const tip = sweptTemple(path,join,1,22,t=>[
-    (!replacement && projectedWidth(T.MathUtils.lerp(join,1,t))) ||
-      T.MathUtils.lerp(1.08,tipWidth,Math.min(t*4,1))*T.MathUtils.lerp(1,.67,t),
-    projectedHeight(T.MathUtils.lerp(join,1,t)) * (profile?.heights ? 1 : T.MathUtils.lerp(1,.74,t)),
-  ],tipFinish,'Tip_'+label);
+  const rounded=parameters.photoDetails?.roundedTips && !replacement;
+  const tip = sweptTemple(path,join,1,rounded ? 28 : 22,t=>{
+    const u=T.MathUtils.lerp(join,1,t);
+    const blend=rounded ? Math.sqrt(Math.max(.032,1-(Math.max(0,t-.83)/.17)**2)) : 1;
+    return [
+      blend*((!replacement && projectedWidth(u)) || T.MathUtils.lerp(1.08,tipWidth,Math.min(t*4,1))*T.MathUtils.lerp(1,.67,t)),
+      blend*projectedHeight(u)*(profile?.heights ? 1 : T.MathUtils.lerp(1,.74,t)),
+    ];
+  },tipFinish,'Tip_'+label);
   group.add(arm,tip);
+}
+
+function addPhotoNoseSupport(group,lens,sign,label,parameters,recess,frameFinish,armsFinish) {
+  const style=parameters.photoDetails?.nose;
+  if (!style) return;
+  const {min,max}=outlineBounds(lens);
+  const height=max.y-min.y;
+  const [x,y]=edgeAtHeight(lens,min.y+height*.52,-sign);
+  const integrated=style==='integrated';
+  const clear=style==='clear-separate';
+  const contact=vec(x-sign*(integrated ? .85 : clear ? 2.05 : 1.35),
+    y-(integrated ? .7 : 1.15),-parameters.depth/2-recess(x)-(integrated ? 1.05 : clear ? 3.5 : 2.5));
+  const finish=integrated ? frameFinish : material(clear ? '#c4c8c4' : '#646365',
+    {transparent:true,opacity:clear ? .64 : .83,roughness:.38,metalness:0,depthWrite:false});
+  const pad=new T.Mesh(new T.SphereGeometry(1,18,12),finish);
+  pad.position.copy(contact);
+  pad.scale.set(integrated ? 1.65 : clear ? 1.8 : 1.6,
+    T.MathUtils.clamp(height*(integrated ? .098 : .112),2.7,4.35),integrated ? 1.9 : 1.35);
+  pad.rotation.z=sign*(integrated ? -.29 : -.36);
+  pad.rotation.x=-.11;
+  pad.name=(integrated ? 'MoldedNoseRest_' : 'NosePad_')+label;
+  group.add(pad);
+  if (clear) {
+    const [{color}={}] = parameters.frontGeometry.bridges || [];
+    const mount=vec(x-sign*.12,y+1.65,-parameters.depth/2-recess(x)+.12);
+    const elbow=mount.clone().lerp(contact,.59);
+    elbow.z-=.6;
+    const stem=new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3([mount,elbow,contact]),10,.45,8,false),
+      color ? material(color,{metalness:.63}) : armsFinish);
+    stem.name='NosePadArm_'+label;
+    group.add(stem);
+  }
 }
 
 function buildPhotoFront(group, parameters, frontPaint, armsPaint, tipPaint, lensFinish, replacement) {
@@ -263,7 +311,9 @@ function buildPhotoFront(group, parameters, frontPaint, armsPaint, tipPaint, len
       // The second side remains estimated if all that was supplied was a shared overhead view.
       profile={...profile,side:opposite.side,height:opposite.height,heights:opposite.heights,tipStart:profile.tipStart ?? opposite.tipStart};
     }
-    addProfiledTemple(group,label,sign,anchor,parameters,profile,armsPaint,tipPaint,replacement);
+    const joint=parameters.photoDetails?.hinges?.includes(label) ? (depth<2.4 ? armsPaint : frontPaint) : null;
+    addProfiledTemple(group,label,sign,anchor,parameters,profile,armsPaint,tipPaint,replacement,joint);
+    addPhotoNoseSupport(group,lenses[i],sign,label,parameters,recess,frontPaint,armsPaint);
   }
 }
 

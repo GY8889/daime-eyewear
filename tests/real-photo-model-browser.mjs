@@ -94,11 +94,16 @@ try {
   for (const name of ['Lens_Left','Lens_Right','Temple_Left','Temple_Right','Tip_Right']) {
     assert.ok(gltf.nodes.some(node=>node.name===name),name);
   }
+  for (const name of ['NosePad_Left','NosePad_Right','JointExterior_Left','JointExterior_Right']) {
+    assert.ok(gltf.nodes.some(node=>node.name===name),name);
+  }
+  assert.ok(!gltf.nodes.some(node=>node.name==='NosePadArm_Right'),'DW5877 reference does not support an exposed metal pad arm');
   assert.ok(!gltf.nodes.some(node=>/floor|room|grid|background/i.test(node.name || '')));
   const project=await activeProject(page);
   assert.match(project.modelProvenance.methodVersion,/photo-multiview/);
   assert.equal(project.modelProvenance.dimensionStatus,'pending');
   assert.equal(project.modelProvenance.quality.fullProfile,true);
+  assert.equal(project.modelProvenance.quality.detailApproximation.nose,'smoke-separate');
   assert.ok(project.modelProvenance.views.some(item=>item.view==='angle' && item.uses.length));
   assert.ok(project.parameters.templeProfiles.Left.side.length>2 && project.parameters.templeProfiles.Right.top.length>2);
   assert.ok(Object.values(project.subjects).some(item=>item.url===cleaned.masked && item.sourceUrl!==item.url));

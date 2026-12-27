@@ -2,6 +2,7 @@ import {loadImage} from './photo.js';
 import {detectLensContourFromPixels} from './lens-contour.js';
 import {createPhotoModel,multiviewPhotoSources,photoModelDefaults,suggestPhotoModelDimensions} from './photo-model.js';
 import {analyzeTempleView} from './photo-view-tracking.js';
+import {frontDetailHint,photoModelDetails} from './photo-model-details.js';
 
 const frontViews=new Set(['front','unassigned','detail','']);
 const sideViews=new Set(['left','right','side']);
@@ -200,7 +201,8 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
         try {
           detected=detectLensContourFromPixels(raster,{oblique:type==='angle'});
           const rim=sampleColors(raster,detected.rimSamples);
-          const entry={asset,detected,report,rim,score:frontScore(detected,asset),tint:lensAppearance(raster,detected,rim)};
+          const entry={asset,detected,report,rim,score:frontScore(detected,asset),tint:lensAppearance(raster,detected,rim),
+            nose:type==='back' || type==='angle' ? null : frontDetailHint(raster,detected)};
           if(type==='angle') angles.push(entry);
           else if(type==='back' && asset.id!==frontId) rears.push(entry);
           else frontal.push(entry);
@@ -242,7 +244,7 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
           const detected={...detectLensContourFromPixels(raster),rotation};
           const rim=sampleColors(raster,detected.rimSamples);
           frontal.push({asset,detected,report,rim,score:frontScore(detected,asset)-Math.abs(residualRoll(detected))*.09,
-            tint:lensAppearance(raster,detected,rim)});
+            tint:lensAppearance(raster,detected,rim),nose:frontDetailHint(raster,detected)});
         } catch {}
       }
       if (frontal.length) break;
@@ -332,12 +334,24 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
   const fullProfile=!!top && selectedSides.length===2;
   const estimatedSide=top && selectedSides.length===1 ? ['Left','Right'].find(side=>!coverage[side].side) : undefined;
   if (best.tint) best.report.uses.push('镜片色调与透光预览');
+  const detail=photoModelDetails(project,best.asset,evidence.profiles,best.nose);
+  if (detail.source) {
+    let item=views.find(report=>report.assetId===detail.source.id);
+    if (!item) {
+      item={assetId:detail.source.id,name:detail.source.name,view:detail.source.view,sourceUrl:detail.source.url,uses:[]};
+      views.push(item);
+    }
+    item.uses.push('鼻托外观参考');
+    if (item.uses.length===1) item.note='';
+  }
+  model.parameters={...model.parameters,photoDetails:{nose:detail.nose,hinges:detail.hinges,roundedTips:true}};
   const autoAppearance=buildLook(best.rim || [56,56,56],colorViews,
     selectedSides.sort((a,b)=>b.score-a.score)[0]?.result,top?.result,best.tint);
   const provenance={...model.modelProvenance,methodVersion:'photo-multiview-v1',dimensionSource:'photo-relative-preview',
     dimensionStatus:'pending',contourDetection:detected.method,views,
     autoAppearance,frontRotation:best.detected.rotation || 0,
-    quality:{coverage,backAligned:!!back?.report.uses.includes('校正镜片开口'),frontOutline:!!model.parameters.frontGeometry?.outline,fullProfile,estimatedSide},
+    quality:{coverage,backAligned:!!back?.report.uses.includes('校正镜片开口'),frontOutline:!!model.parameters.frontGeometry?.outline,
+      fullProfile,estimatedSide,detailApproximation:{nose:detail.nose,hinges:detail.hinges.length}},
   };
   return {
     ...model, modelProvenance:provenance,photoGeometryEvidence:evidence,

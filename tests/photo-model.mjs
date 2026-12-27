@@ -73,6 +73,17 @@ const accurateMeasures = generatedMeasurements(revised.parameters,null,accurate)
 assert.ok(Math.abs(accurateMeasures.width-parameters.outer)<.0001);
 assert.ok(Math.abs(accurateMeasures.dbl-parameters.bridge)<.0001);
 assert.equal(accurateMeasures.local,null);
+const detailed=buildGlasses({...revised.parameters,photoDetails:{nose:'clear-separate',hinges:['Right'],roundedTips:true}});
+assert.ok(detailed.getObjectByName('NosePad_Left').position.z<0);
+assert.ok(detailed.getObjectByName('NosePadArm_Right'));
+assert.ok(detailed.getObjectByName('JointExterior_Right'));
+assert.ok(!detailed.getObjectByName('JointExterior_Left'));
+const detailsSize=generatedMeasurements(revised.parameters,null,detailed);
+for (const field of ['a','b','dbl','width']) assert.equal(detailsSize[field],accurateMeasures[field]);
+assert.ok(!accurate.getObjectByName('NosePad_Left'));
+const integrated=buildGlasses({...revised.parameters,photoDetails:{nose:'integrated',hinges:[],roundedTips:true}});
+assert.ok(integrated.getObjectByName('MoldedNoseRest_Right'));
+assert.ok(!integrated.getObjectByName('NosePadArm_Right'));
 assert.throws(()=>createPhotoModel(pairedProject,photo,parameters,'standard',[],{evidence:{...evidence,frontOutline:record(right)}}),/包住/);
 assert.equal(createPhotoModel(project,photo,parameters,'standard',[],{evidence}).parameters.templeProfiles,undefined);
 console.log('Own-photo selection, confirmed dimensions, source invalidation, contour checks and generated model geometry passed.');
