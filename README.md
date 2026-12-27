@@ -64,4 +64,7 @@ node tests/grid-calibration.mjs
 node tests/run-browser.mjs fit-browser.mjs customer-browser.mjs store-browser.mjs studio-browser.mjs resource-layer-browser.mjs
 node tests/editor-controls-browser.mjs
 node tests/run-browser.mjs real-photo-model-browser.mjs
+node tests/run-browser.mjs frame-variation-browser.mjs
 ```
+
+框型回归默认使用项目中的实拍和工程渲染。设置 `FRAME_ARCHIVE_DIR` 可加测原归档的儿童运动镜、混合架和金属太阳镜，将各款 `3D效果图` 下的 `1.png` 至 `4.png` 分别命名为 `sport-1.png` 至 `sport-4.png`、`mixed-1.png` 至 `mixed-4.png` 和 `metalsun-1.png` 至 `metalsun-4.png`。测试将对照图、参考比例及识别结果保存到 `docs/frame-variation`。

@@ -1,6 +1,26 @@
 const median = values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
-function raster(image, axis, direction) {
+function imageGray(data, index) {
+  const at = index * 4;
+  const alpha = data[at + 3] / 255;
+  return (data[at] * .2126 + data[at + 1] * .7152 + data[at + 2] * .0722) * alpha + 235 * (1 - alpha);
+}
+
+function darkSceneBackground({width, height, data}) {
+  const samples = [];
+  const xMargin = Math.max(2, width * .035), yMargin = Math.max(2, height * .035);
+  for (let x = 0; x < width; x += 5) for (let y = 0; y < height; y += 5) {
+    if (x >= xMargin && x < width - xMargin && y >= yMargin && y < height - yMargin) continue;
+    const index = y * width + x;
+    if (data[index * 4 + 3] < 250) return null;
+    samples.push(imageGray(data,index));
+  }
+  const middle = median(samples);
+  const percentile = share => samples[Math.floor(samples.length * share)];
+  return middle < 117 && percentile(.90) - percentile(.10) < 25 ? middle : null;
+}
+
+function raster(image, axis, direction, background = null) {
   const {width, height, data} = image;
   const length = axis === 0 ? width : height;
   const cross = axis === 0 ? height : width;
@@ -8,29 +28,72 @@ function raster(image, axis, direction) {
     const at = direction === 1 ? u : length - u - 1;
     return axis === 0 ? v * width + at : at * width + v;
   };
-  const pixel = (u, v) => {
-    const at = index(u, v) * 4;
-    return (data[at] * .2126 + data[at + 1] * .7152 + data[at + 2] * .0722) * data[at + 3] / 255 + 235 * (1 - data[at + 3] / 255);
+  const normalized = background !== null;
+  const sample = (u, v) => {
+    const value = imageGray(data,index(u,v));
+    return normalized ? 235 - Math.min(220,Math.max(0,Math.abs(value - background) - 23) * 3) : value;
   };
   const gray = new Float32Array(length * cross);
   const dark = new Float32Array(gray.length);
   const radius = Math.max(3, Math.round(cross * .014));
   const wideRadius = Math.round(radius * 1.65);
-  for (let u = 0; u < length; u++) for (let v = 0; v < cross; v++) gray[u * cross + v] = pixel(u, v);
+  for (let u = 0; u < length; u++) for (let v = 0; v < cross; v++) gray[u * cross + v] = sample(u,v);
+  const pixel = (u,v)=>gray[u * cross + v];
+  if (normalized) {
+    const alongside = new Uint16Array(length), across = new Uint16Array(cross);
+    for (let u = 0; u < length; u++) for (let v = 0; v < cross; v++) {
+      if (pixel(u,v) > 216) continue;
+      alongside[u]++;
+      across[v]++;
+    }
+    const isolatedLine = (counts, at, otherLength) => counts[at] > otherLength * .91 &&
+      (counts[at - 2] || 0) < otherLength * .40 && (counts[at + 2] || 0) < otherLength * .40;
+    for (let u = 0; u < length; u++) {
+      if (isolatedLine(alongside,u,cross)) gray.fill(235,u * cross,(u + 1) * cross);
+    }
+    for (let v = 0; v < cross; v++) {
+      if (!isolatedLine(across,v,length)) continue;
+      for (let u = 0; u < length; u++) gray[u * cross + v] = 235;
+    }
+  }
   const ridge = (u, v) => dark[u * cross + v] || 0;
-  for (let u = 3; u < length - 3; u++) for (let v = wideRadius + 1; v < cross - wideRadius - 1; v++) {
-    const offset = u * cross + v;
-    const local = (gray[offset-1] + gray[offset] * 2 + gray[offset+1]) / 4;
-    const a = (gray[offset-radius] + gray[offset-radius-1]) / 2;
-    const b = (gray[offset+radius] + gray[offset+radius+1]) / 2;
-    const wider = Math.min(gray[offset-wideRadius],gray[offset+wideRadius])-local;
-    dark[offset] = Math.max(0, Math.min(a, b) - local, wider * .76);
+  const sectionWidths = normalized ? new Uint16Array(dark.length) : null;
+  if (normalized) {
+    // On a uniform dark background either brightness polarity can be the product.
+    // Track the middle of each run so broad acetate arms do not bias toward an edge.
+    for (let u = 2; u < length - 2; u++) {
+      const row = u * cross;
+      for (let v = 2; v < cross - 2; v++) {
+        if (gray[row + v] > 216) continue;
+        const start = v;
+        do { v++; } while (v < cross - 2 && (gray[row + v] <= 216 ||
+          (gray[row + v + 1] <= 216 && gray[row + v + 2] <= 216)));
+        const end = v - 1, width = end - start + 1;
+        if (width > cross * .36) continue;
+        const center = (start + end) / 2;
+        for (let y = start; y <= end; y++) {
+          if (gray[row + y] > 216) continue;
+          dark[row + y] = 44 - 17 * Math.abs(y - center) / Math.max(1,width / 2);
+          sectionWidths[row + y] = width;
+        }
+      }
+    }
+  } else {
+    for (let u = 3; u < length - 3; u++) for (let v = wideRadius + 1; v < cross - wideRadius - 1; v++) {
+      const offset = u * cross + v;
+      const local = (gray[offset-1] + gray[offset] * 2 + gray[offset+1]) / 4;
+      const a = (gray[offset-radius] + gray[offset-radius-1]) / 2;
+      const b = (gray[offset+radius] + gray[offset+radius+1]) / 2;
+      const wider = Math.min(gray[offset-wideRadius],gray[offset+wideRadius])-local;
+      dark[offset] = Math.max(0, Math.min(a, b) - local, wider * .76);
+    }
   }
   const point = (u, v) => {
     const at = direction === 1 ? u : length-u-1;
     return axis === 0 ? [at / (width - 1), 1 - v / (height - 1)] : [v / (width - 1), 1 - at / (height - 1)];
   };
-  return {length, cross, gray, ridge, point, index, pixel, axis, direction};
+  const sectionWidth = sectionWidths ? (u,v)=>sectionWidths[u * cross + v] : null;
+  return {length, cross, gray, ridge, point, index, pixel, axis, direction, normalized, sectionWidth};
 }
 
 function peaks(rows, count, gap) {
@@ -49,7 +112,7 @@ function lane(r, seed, opts) {
   const bottom = Math.min(cross-4, seed.v+Math.round(cross*(opts.rangeBelow ?? opts.range)));
   const top = Math.max(3, seed.v-radius);
   const size = bottom-top+1;
-  const max = Math.min(length-5, seed.u + Math.ceil(length * .83));
+  const max = Math.min(length-5, seed.u + Math.ceil(length * (r.normalized ? .96 : .83)));
   const steps = Math.floor((max-seed.u)/stride);
   if (steps < 12 || size < 7) return null;
   const sources = new Int16Array(steps*size);
@@ -74,7 +137,7 @@ function lane(r, seed, opts) {
         if (previous[candidate]-price > high) { high=previous[candidate]-price; parent=candidate; }
       }
       const contrast = ridge(u,v)*.55 + (ridge(u-1,v)+ridge(u+1,v))*.225;
-      const value = Math.min(28, contrast)-trackThreshold;
+      const value = Math.min(r.normalized ? 44 : 28, contrast)-trackThreshold;
       next[i] = high+value;
       sources[(step-1)*size+i] = parent;
       const longEnough = step >= Math.max(14, (length * opts.span)/stride);
@@ -137,16 +200,38 @@ function sideAnchors(r) {
   return peaks(rows,10,length*.023);
 }
 
-function runSide(image) {
+function darkSideAnchors(r) {
+  const starts = [];
+  for (let u = Math.round(r.length * .035); u < r.length * .42; u += 3) {
+    const rows = [];
+    for (let x = u - 2; x <= u + 2; x++) {
+      for (let v = 1; v < r.cross - 1; v++) if (r.pixel(x,v) < 212) rows.push(v);
+    }
+    if (!rows.length) continue;
+    rows.sort((a,b)=>a-b);
+    const edge = rows[Math.floor(rows.length * .06)], bottom = rows[Math.floor(rows.length * .94)];
+    const height = bottom - edge;
+    if (height < r.cross * .23) continue;
+    for (let v = edge + 1; v < edge + height * .53; v += 3) {
+      const observations = [3,7,11,15,20,28,36].filter(step=>
+        r.ridge(u + step,v) > 10 || r.ridge(u + step,v - 4) > 10 || r.ridge(u + step,v + 4) > 10);
+      if (observations.length >= 4) starts.push({u,v,score:observations.length * 6 + height * .16});
+    }
+  }
+  return peaks(starts,12,r.length * .012);
+}
+
+function runSide(image, background = null) {
   const candidates=[];
   for(const direction of [1,-1]) {
-    const r=raster(image,0,direction);
-    for(const anchor of sideAnchors(r)) {
-      const track=lane(r,anchor,{range:.14,rangeBelow:.25,floor:8,span:.29,reach:6,tipBend:true});
+    const r=raster(image,0,direction,background);
+    const anchors = r.normalized ? darkSideAnchors(r) : sideAnchors(r);
+    for(const anchor of anchors) {
+      const track=lane(r,anchor,{range:.14,rangeBelow:r.normalized ? .46 : .25,floor:8,span:.29,reach:6,tipBend:true});
       if(!track) continue;
       const end=track.points.at(-1), start=track.points[0];
       const fall=(end[1]-start[1])/track.span;
-      if(fall<.055 || fall>.46 || track.span / r.length > .89) continue;
+      if(fall < (r.normalized ? .045 : .055) || fall > .46 || track.span / r.length > (r.normalized ? .98 : .89)) continue;
       const score=track.span*(track.observedRatio+.45)*(.7+Math.min(anchor.score,65)/130);
       candidates.push({r,anchor,track,score,side:direction===1?'Right':'Left'});
     }
@@ -159,9 +244,9 @@ function topAnchors(r) {
   const {length,cross}=r;
   const offset=Math.max(5,Math.round(length*.024));
   const rows=[];
-  for(let u=Math.round(length*.13);u<length*.59;u+=2) {
+  for(let u=Math.round(length*(r.normalized ? .015 : .13));u<length*.59;u+=2) {
     const across=[];
-    for(let v=Math.round(cross*.12);v<cross*.88;v+=2) {
+    for(let v=Math.round(cross*(r.normalized ? .02 : .12));v<cross*(r.normalized ? .98 : .88);v+=2) {
       let best = 0;
       for(const du of [-offset,-Math.round(offset*.5),0,Math.round(offset*.5),offset]) {
         best=Math.max(best,crossRidge(r,u+du,v,offset));
@@ -171,7 +256,7 @@ function topAnchors(r) {
     if(across.length<cross*.138) continue;
     const lo=across[Math.floor(across.length*.035)][0], hi=across[Math.floor(across.length*.965)][0];
     const span=hi-lo;
-    if(span<cross*.31||span>cross*.79 || across.length*2/span<.64) continue;
+    if(span<cross*.31||span>cross*(r.normalized ? .93 : .79) || across.length*2/span<.64) continue;
     const balance=(lo+hi)/2;
     if(Math.abs(balance-cross*.5)>.17*cross) continue;
     const score = across.reduce((sum,[,value])=>sum+Math.min(70,value),0)*2/span;
@@ -196,19 +281,19 @@ function topTemple(r, anchor, side) {
   for(const start of best.sort((a,b)=>b.score-a.score).slice(0,4)) {
     const track=lane(r,start,{range:.17,floor:8,span:.27,reach:5});
     if(!track) continue;
-    const shift=track.points.at(-1)[1]-track.points[0][1];
+    const shift=track.points.at(-1)[1]-track.points[r.normalized ? 2 : 0][1];
     const inward=side===0?shift:-shift;
-    if(inward < -r.cross*.06 || inward > r.cross*.33) continue;
+    if(inward < r.cross*(r.normalized ? .027 : -.06) || inward > r.cross*.33) continue;
     const score=track.span*(track.observedRatio+.25)+Math.min(20,start.score)*.75;
     if(!result || score>result.score) result={...track,score};
   }
   return result;
 }
 
-function runTop(image) {
+function runTop(image, background = null) {
   const candidates=[];
   for(const axis of [0,1]) for(const direction of [1,-1]) {
-    const r=raster(image,axis,direction);
+    const r=raster(image,axis,direction,background);
     for(const anchor of topAnchors(r)) {
       const first=topTemple(r,anchor,0), second=topTemple(r,anchor,1);
       if(!first || !second) continue;
@@ -216,7 +301,7 @@ function runTop(image) {
       if(Math.abs(first.points[0][0]-second.points[0][0])>r.length*.065) continue;
       if(first.points.some((point,i)=>second.points[i][1]-point[1]<r.cross*.20)) continue;
       const ratio=(first.span+second.span)/2/(second.points[0][1]-first.points[0][1]);
-      if(ratio<.63 || ratio>1.72) continue;
+      if(ratio<.63 || ratio>(r.normalized ? 1.95 : 1.72)) continue;
       const score=(first.score+second.score)*(.63+Math.min(anchor.score,65)/155);
       candidates.push({r,anchor,first,second,score});
     }
@@ -254,6 +339,7 @@ function armSections(r, track) {
   const size=Math.max(6,Math.round(r.cross*.028));
   const sections=[];
   const samples=track.full.map(([u,v])=>{
+    if (r.sectionWidth) return r.sectionWidth(u,v);
     if(v-size<0 || v+size>=r.cross) return 0;
     const center=r.pixel(u,v);
     const background=Math.min(r.pixel(u,v-size),r.pixel(u,v+size));
@@ -310,7 +396,8 @@ function colorSample(image, indices) {
 
 export function analyzeTempleView(image, asset, view) {
   if (view==='top') {
-    const result=runTop(image);
+    const background = darkSceneBackground(image);
+    const result=runTop(image) || (background !== null && runTop(image,background));
     if(!result) return null;
     const {r, first, second} = result;
     const lowIsRight = (r.axis===0 && r.direction===-1) || (r.axis===1 && r.direction===1);
@@ -330,7 +417,8 @@ export function analyzeTempleView(image, asset, view) {
     const shaft=finishes.find(finish=>finish.shaft)?.shaft;
     return {score:result.score,profiles,shaft,wrapRatio:topFrontBend(r,result.anchor,first,second)};
   }
-  const result=runSide(image);
+  const background = darkSceneBackground(image);
+  const result=runSide(image) || (background !== null && runSide(image,background));
   if(!result) return null;
   const {r, track} = result;
   const side=view==='left'?'Left':view==='right'?'Right':result.side;

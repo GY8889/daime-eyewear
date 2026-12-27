@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {buildGlasses,generatedMeasurements} from '../src/geometry.js';
-import {createPhotoModel,matchesPhotoModelSource,normalizePhotoContour,photoModelDefaults,photoModelSources,previewPhotoModel} from '../src/photo-model.js';
+import {createPhotoModel,matchesPhotoModelSource,normalizePhotoContour,photoModelDefaults,photoModelSources,previewPhotoModel,suggestPhotoModelDimensions} from '../src/photo-model.js';
 
 const photo = {id:'user-upload',name:'IMG_202612.jpg',kind:'image',view:'detail',url:'/uploads/user.jpg'};
 const project = {assets:[photo,{id:'grid',kind:'image',view:'grid',referenceOnly:true},{id:'cad',kind:'image',view:'cad'}],nominal:{a:57,b:39.6,dbl:18,temple:140}};
@@ -49,6 +49,12 @@ assert.throws(()=>previewPhotoModel(project,photo,{points:outline,lensBounds:[0,
 const pairedProject = {...project, assets:[photo, { id:'side', name:'右侧照', url:'/uploads/side.jpg', kind:'image',view:'side' }]};
 const left = [[.13,.3],[.24,.28],[.35,.32],[.38,.54],[.30,.63],[.13,.62],[.11,.48]];
 const right = [[.61,.35],[.73,.29],[.85,.30],[.90,.46],[.88,.62],[.66,.66],[.60,.53]];
+const corrected=suggestPhotoModelDimensions(
+  {...pairedProject,nominal:{a:52,b:38.3,dbl:17,temple:142,width:132}},
+  {...parameters,lensWidth:54,lensHeight:41,bridge:21,temple:140,outer:139},
+  {lensContours:[left,right],imageWidth:640,imageHeight:320},
+);
+assert.deepEqual([corrected.lensWidth,corrected.lensHeight,corrected.bridge,corrected.temple,corrected.outer],[52,38.3,17,142,132]);
 const outside = [[.07,.23],[.41,.23],[.47,.50],[.55,.50],[.58,.23],[.94,.23],[.95,.74],[.65,.74],[.51,.61],[.37,.74],[.07,.74]];
 const record = points=>({assetId:photo.id,sourceUrl:photo.url,points});
 const side = {assetId:'side',sourceUrl:'/uploads/side.jpg',imageWidth:1000,imageHeight:650,

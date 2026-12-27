@@ -217,18 +217,23 @@ function buildPhotoFront(group, parameters, frontPaint, armsPaint, tipPaint, len
     right.holes.push(drawingPath(new T.Path(),lenses[1],false));
     group.add(flatExtrusion(frame,depth,frontPaint,'Frame_Left'));
     group.add(flatExtrusion(right,depth,frontPaint,'Frame_Right'));
-    const ends = lenses.map((lens,index)=>{
-      const {min,max} = outlineBounds(lens);
-      const sign = index===0 ? -1 : 1;
-      const [x,y] = edgeAtHeight(lens,T.MathUtils.lerp(min.y,max.y,.68),-sign);
-      return vec(x-sign*rim*.48,y,0);
-    });
-    const mid = ends[0].clone().lerp(ends[1],.5);
-    mid.y+=1;
-    const bridge = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3([ends[0],mid,ends[1]]),
-      14,Math.min(1.5,rim*.45),10,false),frontPaint);
-    bridge.name = 'Bridge_Estimated';
-    group.add(bridge);
+    for (const [index,mark] of (frontGeometry.bridges || [null]).entries()) {
+      const ends = lenses.map((lens,index)=>{
+        const {min,max} = outlineBounds(lens);
+        const sign = index===0 ? -1 : 1;
+        const yAt=mark ? T.MathUtils.clamp(mark.y,min.y+1,max.y-1) : T.MathUtils.lerp(min.y,max.y,.68);
+        const [x,y] = edgeAtHeight(lens,yAt,-sign);
+        return vec(x-sign*rim*.38,y,0);
+      });
+      const mid = ends[0].clone().lerp(ends[1],.5);
+      mid.y+=mark ? 0 : 1;
+      const radius=mark ? T.MathUtils.clamp(mark.thickness/2,.32,2.1) : Math.min(1.5,rim*.45);
+      const path=mark?.path?.length ? mark.path.map(([x,y])=>vec(x,y,depth/2+radius*.5)) : [ends[0],mid,ends[1]];
+      const bridge = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(path),
+        Math.max(14,path.length*2),radius,10,false),mark ? material(mark.color,{metalness:.65}) : frontPaint);
+      bridge.name=mark ? 'Bridge_Photo_'+(index+1) : 'Bridge_Estimated';
+      group.add(bridge);
+    }
   }
   for (let i=0;i<lenses.length;i++) {
     const label = i===0?'Left':'Right';
@@ -252,7 +257,13 @@ function buildPhotoFront(group, parameters, frontPaint, armsPaint, tipPaint, len
     const label = i===0?'Left':'Right', sign = i===0?-1:1;
     const anchor = frameHinge(rims[i],lenses[i],hingeHeight?.[i],sign,depth);
     anchor.z -= recess(anchor.x);
-    addProfiledTemple(group,label,sign,anchor,parameters,parameters.templeProfiles?.[label],armsPaint,tipPaint,replacement);
+    let profile=parameters.templeProfiles?.[label];
+    const opposite=parameters.templeProfiles?.[i===0?'Right':'Left'];
+    if (profile?.top?.length && opposite?.top?.length && !profile.side && opposite.side?.length) {
+      // The second side remains estimated if all that was supplied was a shared overhead view.
+      profile={...profile,side:opposite.side,height:opposite.height,heights:opposite.heights,tipStart:profile.tipStart ?? opposite.tipStart};
+    }
+    addProfiledTemple(group,label,sign,anchor,parameters,profile,armsPaint,tipPaint,replacement);
   }
 }
 

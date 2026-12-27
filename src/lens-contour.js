@@ -69,7 +69,7 @@ function enclosingFrame(hole, holeLabels, frameLabels, width, frameGroups) {
   return ranked[0]?.[1] >= total * .85 ? ranked[0][0] : null;
 }
 
-function radialContour(hole, labels, width, height, frameLabels) {
+function radialContour(hole, labels, width, height, frameLabels, support = null) {
   const [cx, cy] = hole.center;
   const points = [];
   const outer = [];
@@ -90,7 +90,8 @@ function radialContour(hole, labels, width, height, frameLabels) {
     let rim = .8;
     for (; rim < maxRim; rim += .5) {
       const x = Math.round(cx + dx * (lastRadius + rim)), y = Math.round(cy + dy * (lastRadius + rim));
-      if (x < 0 || x >= width || y < 0 || y >= height || frameLabels[y * width + x] !== hole.frame) break;
+      if (x < 0 || x >= width || y < 0 || y >= height ||
+        !(support ? support[y * width + x] : frameLabels[y * width + x] === hole.frame)) break;
     }
     outer.push(rim < maxRim ? rim : null);
   }
@@ -193,7 +194,7 @@ function outsideBoundary(component, width, height) {
   return outline.map(([x, y]) => [x / (width - 1), 1 - y / (height - 1)]);
 }
 
-function frameOutline(left, right, contours, frames, width, height) {
+function frameOutline(left, right, contours, frames, width, height, oblique) {
   if (contours.some(contour => !contour.ring)) return null;
   const mask = new Uint8Array(width * height);
   for (const { ring } of contours) fillPolygon(mask, width, height, ring);
@@ -203,6 +204,29 @@ function frameOutline(left, right, contours, frames, width, height) {
   for (let y = top; y <= bottom; y++) for (let x = left.right - overlap; x <= right.left + overlap; x++) {
     const index = y * width + x;
     if (frames[index] === left.frame) mask[index] = 1;
+  }
+  // Endpieces can extend outward beyond the radial rim band near the upper corners.
+  // Keep the search close to each hinge so an oblique temple or the turntable is not traced.
+  if (!oblique) for (const [hole, direction] of [[left,-1],[right,1]]) {
+    const edge = direction<0 ? hole.left : hole.right;
+    const inner = Math.max(1, Math.min(width-2, edge-direction*Math.round(hole.width*.18)));
+    const outer = Math.max(1, Math.min(width-2, edge+direction*Math.round(hole.width*.19)));
+    const bandTop = Math.max(1,hole.top-Math.round(hole.height*.065));
+    const bandBottom = hole.top+Math.round(hole.height*.38);
+    const cuts = [];
+    for (let y = bandTop; y <= bandBottom; y++) {
+      let contact = false;
+      for (let x = inner; ; x += direction) {
+        const index = y * width + x;
+        if (mask[index] && frames[index]===hole.frame) contact = true;
+        if (contact && frames[index]!==hole.frame) break;
+        if (contact && !mask[index]) cuts.push(index);
+        if (x === outer) break;
+      }
+    }
+    // Foreground reaching the limit can be a mirror reflection or the far arm.
+    const atLimit = cuts.filter(index=>index%width===outer).length;
+    if (atLimit<=Math.max(2,(bandBottom-bandTop)*.12)) for (const index of cuts) mask[index]=1;
   }
   const joined = components(closeSmallGaps(mask, width, height), width, height, 1);
   const [leftId, rightId] = [left, right].map(({ center: [x, y] }) => joined.labels[Math.round(y) * width + Math.round(x)]);
@@ -236,7 +260,7 @@ export function lensContourFromMask(alpha, width, height, { oblique = false } = 
   const [left, right] = pairs[0];
   const contours = [left, right].map(hole => radialContour(hole, holes.labels, width, height, frames.labels));
   const lensContours = contours.map(contour => contour.points);
-  return { points: lensContours[1], lensContours, outerContour: frameOutline(left, right, contours, frames.labels, width, height),
+  return { points: lensContours[1], lensContours, outerContour: frameOutline(left, right, contours, frames.labels, width, height, oblique),
     rimSamples: contours.flatMap(contour=>contour.samplePoints),
     lensBounds: [right.left / width, right.top / height, right.width / width, right.height / height],
     pairedBounds: [left.left / width, Math.min(left.top, right.top) / height, (right.right - left.left + 1) / width, (Math.max(left.bottom, right.bottom) - Math.min(left.top, right.top) + 1) / height],
@@ -249,28 +273,211 @@ export async function detectLensContour(url) {
   return detectLensContourFromPixels(pixels);
 }
 
+function contrastMask(pixels, threshold, brighter) {
+  const alpha = new Uint8ClampedArray(pixels.width * pixels.height);
+  for (let index = 0; index < alpha.length; index++) {
+    const offset = index * 4;
+    const light = pixels.data[offset] * .2126 + pixels.data[offset + 1] * .7152 + pixels.data[offset + 2] * .0722;
+    alpha[index] = pixels.data[offset + 3] >= 100 && (brighter ? light >= threshold : light < threshold) ? 255 : 0;
+  }
+  return alpha;
+}
+
+function boundsNear(first, second) {
+  return [first.pairedBounds,first.lensBounds].every((box,index)=>{
+    const other = [second.pairedBounds,second.lensBounds][index];
+    return Math.abs(box[0]-other[0])<.04 && Math.abs(box[1]-other[1])<.045 &&
+      Math.abs(box[2]-other[2])<.06 && Math.abs(box[3]-other[3])<.07;
+  });
+}
+
+function highKeyRim(pixels, options, previous) {
+  const candidates = [];
+  for (const threshold of [115,135,155,175]) {
+    try {
+      const result = lensContourFromMask(contrastMask(pixels,threshold,true),pixels.width,pixels.height,options);
+      if (!previous || boundsNear(result,previous)) candidates.push({ ...result, threshold });
+    } catch {}
+  }
+  const accepted = candidates.find(candidate=>candidate.outerContour &&
+    candidates.some(other=>other!==candidate && boundsNear(candidate,other)));
+  return accepted && {...accepted,method:'paired-light-rim-v1',lensPolarity:'darker-than-rim'};
+}
+
+function thinTransparentRim(pixels, options) {
+  const {width,height,data} = pixels;
+  const pad = Math.max(4,Math.round(Math.max(width,height)*.03));
+  const w=width+pad*2,h=height+pad*2;
+  const alpha = new Uint8ClampedArray(w*h);
+  for (let y=0;y<height;y++) for (let x=0;x<width;x++) {
+    if (data[(y*width+x)*4+3]<26) continue;
+    const index=(y+pad)*w+x+pad;
+    for (let dy=-1;dy<=1;dy++) alpha.fill(255,index+dy*w-1,index+dy*w+2);
+  }
+  const found=lensContourFromMask(alpha,w,h,options);
+  const point=([x,y])=>[(x*(w-1)-pad)/(width-1),(y*(h-1)-pad)/(height-1)];
+  const box=([x,y,right,bottom])=>[(x*w-pad)/width,(y*h-pad)/height,right*w/width,bottom*h/height];
+  const lenses=found.lensContours.map(lens=>lens.map(point));
+  if (lenses.some(lens=>lens.some(([x,y])=>x<=0 || x>=1 || y<=0 || y>=1))) throw new Error(retryMessage);
+  const outline=found.outerContour?.map(point);
+  return {...found, points:lenses[1],lensContours:lenses,
+    outerContour:outline?.every(([x,y])=>x>=0 && x<=1 && y>=0 && y<=1) ? outline : null,
+    rimSamples:found.rimSamples.map(point).filter(([x,y])=>x>=0 && x<=1 && y>=0 && y<=1),
+    lensBounds:box(found.lensBounds),pairedBounds:box(found.pairedBounds),imageWidth:width,imageHeight:height,
+    method:'paired-transparent-rim-v1'};
+}
+
+function solidLensPair({data,width,height}, options) {
+  // A neutral dark margin is required before interpreting solid reflective lens
+  // surfaces independently of a metal rim. This keeps sheets and room photos
+  // from being accepted solely for containing two bright objects.
+  const border = [];
+  for (let x=0;x<width;x+=5) for (const y of [2,height-3]) {
+    const offset=(y*width+x)*4, rgb=data.subarray(offset,offset+3);
+    if (data[offset+3]>230 && Math.max(...rgb)-Math.min(...rgb)<10) border.push(rgb[1]);
+  }
+  if (border.length<width*.27) return null;
+  border.sort((a,b)=>a-b);
+  const background=border[Math.floor(border.length/2)];
+  if (background<21 || background>91 || border[Math.floor(border.length*.85)]-border[Math.floor(border.length*.15)]>16) return null;
+  const count=width*height, support=new Uint8Array(count);
+  const tones=new Uint8Array(count), chroma=new Uint8Array(count), warm=new Uint8Array(count);
+  for (let i=0;i<count;i++) {
+    const j=i*4,r=data[j],g=data[j+1],b=data[j+2],a=data[j+3];
+    const y=.213*r+.715*g+.072*b;
+    tones[i]=y;
+    chroma[i]=Math.max(r,g,b)-Math.min(r,g,b);
+    warm[i]=r>b+14 && r>g+6 ? 1 : 0;
+    support[i]=a>120 && (Math.abs(y-background)>15 || chroma[i]>21) ? 1 : 0;
+  }
+  const matches=[];
+  for (const [kind, levels] of [['neutral',[45,66,88]],['warm',[12,18,25]]]) for (const floor of levels) {
+    const mask=Uint8Array.from(tones,(value,i)=>kind==='neutral'
+      ? Number(value>background+floor && chroma[i]<19)
+      : Number(value>background+floor && value<176 && chroma[i]>21 && warm[i]));
+    const foreground=components(closeSmallGaps(mask,width,height),width,height,1);
+    const shapes=foreground.groups.filter(item=>!item.edge && item.width>width*.11 && item.height>height*.15 &&
+      item.area>count*.012 && item.area<count*.29 && item.width/item.height>.6 && item.width/item.height<3 &&
+      item.area/(item.width*item.height)>.60);
+    for (let i=0;i<shapes.length;i++) for (let j=i+1;j<shapes.length;j++) {
+      const [left,right]=[shapes[i],shapes[j]].sort((a,b)=>a.center[0]-b.center[0]);
+      const gap=right.left-left.right, span=right.right-left.left;
+      const skew=Math.abs(left.center[1]-right.center[1])/Math.max(left.height,right.height);
+      if(gap<left.width*.045 || gap>left.width*.88 || span<width*.35 || span>width*.96 ||
+        skew>(options.oblique ? .34 : .18) || Math.min(left.area,right.area)/Math.max(left.area,right.area)<.72) continue;
+      matches.push({left,right,labels:foreground.labels,kind,score:left.area+right.area});
+    }
+  }
+  if (!matches.length) return null;
+  matches.sort((a,b)=>b.score-a.score);
+  const best=matches[0];
+  if (!matches.slice(1).some(other=>other.kind===best.kind && Math.abs(other.left.center[0]-best.left.center[0])<width*.018 &&
+    Math.abs(other.right.center[0]-best.right.center[0])<width*.018 && other.score>best.score*.80)) return null;
+  const {left,right,labels,kind}=best;
+  const contours=[left,right].map(hole=>radialContour(hole,labels,width,height,null,support));
+  const lensContours=contours.map(item=>item.points);
+  const start=Math.round(left.right+(right.left-left.right)*.22);
+  const end=Math.round(right.left-(right.left-left.right)*.22);
+  const low=Math.max(1,Math.min(left.top,right.top)-Math.round(left.height*.16));
+  const high=Math.min(height-2,Math.min(left.bottom,right.bottom)-Math.round(left.height*.21));
+  const isBridge=i=>tones[i]>Math.max(105,background+52) && chroma[i]>19 && data[i*4]-data[i*4+1]<23;
+  const bands=[];
+  for (let y=low;y<=high;y++) for (let x=start;x<=end;x++) {
+    const i=y*width+x;
+    if (!isBridge(i)) continue;
+    (bands[y] ||= []).push(i);
+  }
+  const bridgeRuns=[];
+  for (let y=low;y<=high;y++) {
+    if ((bands[y]?.length || 0)<(end-start)*.59) continue;
+    let run=bridgeRuns.at(-1);
+    if (!run || y-run.bottom>3) {
+      run={top:y,bottom:y,marks:[],sum:0};
+      bridgeRuns.push(run);
+    }
+    run.bottom=y;
+    run.marks.push(...bands[y]);
+    run.sum+=bands[y].length*y;
+  }
+  const bridges=bridgeRuns.filter(row=>row.marks.length>(end-start)*1.5 && row.bottom-row.top<left.height*.16)
+    .sort((a,b)=>b.marks.length-a.marks.length).slice(0,2).map(row=>{
+    const colors=[[],[],[]];
+    for (const i of row.marks) colors.forEach((values,channel)=>values.push(data[i*4+channel]));
+    const centerY=row.sum/row.marks.length;
+    let path;
+    if (centerY<Math.max(left.top,right.top)+left.height*.08) {
+      const middleX=Math.round((start+end)/2);
+      const search=(direction,endX)=>{
+        const points=[];
+        let y0=Math.round(centerY), missing=0;
+        for(let x=middleX+direction*2; (x-endX)*direction<0; x+=direction*2) {
+          const nearby=[];
+          for(let y=Math.max(1,y0-4);y<=Math.min(height-2,y0+4);y++) {
+            if(isBridge(y*width+x)) nearby.push(y);
+          }
+          if(!nearby.length) { if(++missing>4) break; continue; }
+          missing=0;
+          y0=nearby.reduce((sum,y)=>sum+y,0)/nearby.length;
+          y0=Math.round(y0);
+          if ((x-middleX)%8===0) points.push([x/(width-1),1-y0/(height-1)]);
+        }
+        return points;
+      };
+      const lower=search(-1,Math.max(2,left.left-Math.round(left.width*.12)));
+      const upper=search(1,Math.min(width-2,right.right+Math.round(right.width*.12)));
+      if (lower.length && upper.length && lower.at(-1)[0]<(left.left+left.right)/2/width &&
+        upper.at(-1)[0]>(right.left+right.right)/2/width) {
+        path=[...lower.reverse(),[middleX/(width-1),1-centerY/(height-1)],...upper];
+      }
+    }
+    return {y:1-centerY/(height-1),height:(row.bottom-row.top+1)/(height-1),path,
+      color:'#'+colors.map(values=>{
+        values.sort((a,b)=>a-b);
+        return Math.round(values[Math.floor(values.length/2)]*.70).toString(16).padStart(2,'0');
+      }).join('')};
+  });
+  return {
+    points:lensContours[1],lensContours,outerContour:null,rimSamples:contours.flatMap(item=>item.samplePoints),
+    lensBounds:[right.left/width,right.top/height,right.width/width,right.height/height],
+    pairedBounds:[left.left/width,Math.min(left.top,right.top)/height,(right.right-left.left+1)/width,
+      (Math.max(left.bottom,right.bottom)-Math.min(left.top,right.top)+1)/height],
+    imageWidth:width,imageHeight:height,approximate:true,method:'paired-solid-lens-v1',
+    rimWidthRatio:.023,bridges,...(kind==='warm' && {lensPolarity:'tinted-surface'}),
+  };
+}
+
 export function detectLensContourFromPixels(pixels, options = {}) {
   const {width,height}=pixels;
   let transparent = 0;
   for (let index = 3; index < pixels.data.length; index += 4) if (pixels.data[index] < 30) transparent++;
+  const cutout = transparent > width * height * .03;
   let reason = retryMessage;
+  let detected;
   try {
-    const alpha = transparent > width * height * .03
+    const alpha = cutout
       ? Uint8ClampedArray.from({ length: width * height }, (_, index) => pixels.data[index * 4 + 3])
       : backgroundMask(pixels, { tolerance: 24 }).alpha;
-    return lensContourFromMask(alpha, width, height, options);
+    detected = lensContourFromMask(alpha, width, height, options);
+    if (detected.outerContour) return detected;
   } catch (error) { reason = error.message; }
+  if (reason.includes('多组')) throw new Error(reason);
+  if (cutout && !detected) {
+    try { return thinTransparentRim(pixels,options); } catch {}
+  }
+  // An opaque lens in a pale frame may only be enclosed by a bright-material mask.
+  // Require agreeing thresholds rather than adopting whichever bright patch appears first.
+  const light = highKeyRim(pixels,options,detected);
+  if (light) return light;
+  const solid = !cutout && solidLensPair(pixels,options);
+  if (solid && (!detected || boundsNear(solid,detected))) return solid;
+  if (detected) return detected;
   // Reflections may tint the entire transparent lens. Dark rim masks retain its opening.
   for (const threshold of [55, 75, 95, 115, 135, 155]) {
-    const alpha = new Uint8ClampedArray(width * height);
-    for (let index = 0; index < alpha.length; index++) {
-      const offset = index * 4;
-      const light = pixels.data[offset] * .2126 + pixels.data[offset + 1] * .7152 + pixels.data[offset + 2] * .0722;
-      alpha[index] = pixels.data[offset + 3] >= 100 && light < threshold ? 255 : 0;
-    }
     try {
-      return { ...lensContourFromMask(alpha, width, height, options), method: 'paired-lens-rim-v3', threshold };
-    } catch {}
+      return { ...lensContourFromMask(contrastMask(pixels,threshold,false), width, height, options), method: 'paired-lens-rim-v3', threshold };
+    } catch (error) {
+      if (error.message.includes('多组')) throw error;
+    }
   }
   throw new Error(reason===retryMessage || reason.includes('多组') ? reason : retryMessage);
 }

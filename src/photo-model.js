@@ -2,6 +2,7 @@ import {defaultContour, initialParameters} from './project.js';
 
 export const photoModelMethod = 'photo-contour-mm-v3';
 export const photoModelFields = ['lensWidth', 'lensHeight', 'bridge', 'temple', 'outer', 'rim', 'depth', 'bend'];
+const nominalFields = {a:'lensWidth',b:'lensHeight',dbl:'bridge',temple:'temple',width:'outer'};
 
 export function photoModelSources(project) {
   return project.assets.filter(asset => asset.kind === 'image' && !asset.referenceOnly && !['cad', 'grid'].includes(asset.view));
@@ -18,13 +19,16 @@ export function matchesPhotoModelSource(record, source) {
   return Boolean(record && source && record.sourceId === source.id && record.sourceUrl === source.url);
 }
 
-export function photoModelDefaults(project, source) {
-  const values = {...initialParameters};
-  const fields = {a: 'lensWidth', b: 'lensHeight', dbl: 'bridge', temple: 'temple', width: 'outer'};
-  for (const [key, field] of Object.entries(fields)) {
+function applyNominalDimensions(values, project) {
+  for (const [key, field] of Object.entries(nominalFields)) {
     const value = project.nominal?.[key];
     if (value !== '' && value != null && Number.isFinite(+value) && +value > 0) values[field] = +value;
   }
+  return values;
+}
+
+export function photoModelDefaults(project, source) {
+  const values = applyNominalDimensions({...initialParameters},project);
   if (!project.nominal?.width) values.outer = Math.max(values.outer, values.lensWidth * 2 + values.bridge + values.rim * 2);
   const draft = project.photoModelDraft;
   if (matchesPhotoModelSource(draft, source)) return {...values, ...draft.parameters};
@@ -136,7 +140,13 @@ function frontGeometry(parameters, detected, reviewedOutline, rightContour) {
     const { bottom, top } = bounds(outerPoints);
     return mapper([edge, (bottom + top) / 2])[1];
   });
-  return { lenses: lenses.map(lens => lens.map(mapper)), ...(outline ? { outline: outline.map(mapper), hingeHeight: evidenceHinges } : {}) };
+  return {
+    lenses:lenses.map(lens=>lens.map(mapper)),
+    ...(outline ? {outline:outline.map(mapper),hingeHeight:evidenceHinges} : {}),
+    ...(!outline && detected.bridges?.length && {bridges:detected.bridges.map(item=>({
+      y:mapper([0,item.y])[1],thickness:item.height*yScale,color:item.color,path:item.path?.map(mapper),
+    }))}),
+  };
 }
 
 function profilePoints(record, view, templateLength) {
@@ -173,7 +183,7 @@ export function validPhotoEvidence(project, record) {
 }
 
 export function suggestPhotoModelDimensions(project, parameters, detected) {
-  const result = { ...parameters };
+  const result = applyNominalDimensions({...parameters},project);
   const sizes = detected.lensContours?.map(bounds);
   if (sizes?.length === 2) {
     const [left, right] = sizes;
@@ -185,6 +195,11 @@ export function suggestPhotoModelDimensions(project, parameters, detected) {
     }
     if (!(+project.nominal?.b > 0)) result.lensHeight = Number(((left.top - left.bottom + right.top - right.bottom) / 2 *
       scale * detected.imageHeight / detected.imageWidth).toFixed(2));
+    if (!detected.outerContour && detected.rimWidthRatio) {
+      result.rim = Number((+result.lensWidth * detected.rimWidthRatio).toFixed(2));
+      if (parameters.depth===initialParameters.depth) result.depth = Number((result.rim*1.35).toFixed(2));
+      if (!(+project.nominal?.width > 0)) result.outer = +result.lensWidth * 2 + +result.bridge + 2 * result.rim;
+    }
   } else if (!(+project.nominal?.b > 0)) {
     const [, , width, height] = detected.lensBounds;
     result.lensHeight = Number((result.lensWidth * height * detected.imageHeight / (width * detected.imageWidth)).toFixed(2));

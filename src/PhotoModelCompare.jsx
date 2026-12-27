@@ -14,7 +14,8 @@ function topRotation(project) {
 export default function PhotoModelCompare({photo, project, viewer, close}) {
   const dialog = useRef(null);
   const [view,setView] = useState('front');
-  const [rotation,setRotation] = useState(0);
+  const frontRotation=project.modelProvenance?.frontRotation || 0;
+  const [rotation,setRotation] = useState(frontRotation);
   const [result,setResult] = useState(null);
   const [error,setError] = useState('');
   const tagged = (id, fallback) => project.assets.find(item=>item.id===id && item.kind==='image') ||
@@ -55,13 +56,13 @@ export default function PhotoModelCompare({photo, project, viewer, close}) {
     </header>
     <div className="photo-model-compare-controls">
       <div className="small-action-row" role="group" aria-label="对照角度">
-        {Object.entries(views).map(([key,label])=>photos[key] && <button type="button" className={'button '+(view===key?'button-primary':'light')} key={key} aria-pressed={view===key} onClick={()=>{setView(key);setRotation(key==='top' ? topRotation(project) : 0);}}>{label}</button>)}
+        {Object.entries(views).map(([key,label])=>photos[key] && <button type="button" className={'button '+(view===key?'button-primary':'light')} key={key} aria-pressed={view===key} onClick={()=>{setView(key);setRotation(key==='top' ? topRotation(project) : key==='front' ? frontRotation : 0);}}>{label}</button>)}
       </div>
       <button className="button light" type="button" onClick={()=>setRotation(value=>(value+90)%360)}><RotateCcw size={15}/>旋转实拍</button>
     </div>
     <div className="photo-model-compared">
       <figure><figcaption>实拍 · {photos[view]?.name}</figcaption>
-        {photos[view] && <div><img src={photos[view].url} alt="同款眼镜实拍" style={{transform:'rotate('+rotation+'deg) scale('+(rotation%180 ? .71 : 1)+')'}}/></div>}
+        {photos[view] && <div><img src={photos[view].url} alt="同款眼镜实拍" style={{transform:'rotate('+rotation+'deg) scale('+(Math.abs(Math.sin(rotation*Math.PI/180))>.8 ? .71 : 1)+')'}}/></div>}
       </figure>
       <figure><figcaption>3D 正投影 · {views[view]}</figcaption>
         <div>{result?.view===view ? <img src={result.url} alt="同角度 3D 模型"/> : <p role="status">{error || '正在生成对照图…'}</p>}</div>

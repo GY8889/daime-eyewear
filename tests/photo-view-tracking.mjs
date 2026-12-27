@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {analyzeTempleView} from '../src/photo-view-tracking.js';
 import {multiviewPhotoSources} from '../src/photo-model.js';
 
-function drawing(width = 360, height = 300) {
+function drawing(width = 360, height = 300, shade = [226,224,221]) {
   const data=new Uint8ClampedArray(width*height*4);
-  for(let index=0;index<data.length;index+=4) data.set([226,224,221,255],index);
+  for(let index=0;index<data.length;index+=4) data.set([...shade,255],index);
   function stroke(points, color, thickness) {
     for(let index=1;index<points.length;index++) {
       const [x,y]=points[index-1];
@@ -50,6 +50,15 @@ assert(side.profiles.Right.sections.length>=3);
 
 assert.equal(analyzeTempleView(drawing(),asset,'side'),null);
 assert.equal(analyzeTempleView(drawing(),asset,'top'),null);
+const darkPlate=[53,53,53];
+const lightSide=drawing(360,300,darkPlate);
+lightSide.stroke([[68,93],[65,142],[77,183]],[218,215,210],5);
+lightSide.stroke([[68,108],[128,112],[198,115],[244,120],[270,144],[295,169]],[222,220,216],6);
+const thick=analyzeTempleView(lightSide,asset,'right')?.profiles?.Right;
+assert(thick?.sections.some(([,fraction])=>fraction>.035), 'a broad bright arm retains its visible side thickness');
+assert(thick.points[0][1]-thick.points.at(-1)[1]>.15);
+assert.equal(analyzeTempleView(drawing(360,300,darkPlate),asset,'side'),null);
+assert.equal(analyzeTempleView(drawing(360,300,darkPlate),asset,'top'),null);
 
 const original={...asset,kind:'image',view:'unassigned',prior:'/old.jpg'};
 const expected=multiviewPhotoSources({assets:[

@@ -16,13 +16,17 @@ const box=points=>points.reduce(([left,bottom,right,top],[x,y])=>[
 
 export {multiviewPhotoSources} from './photo-model.js';
 
-function pixelsFor(image,max) {
+function pixelsFor(image,max,rotation=0) {
   const canvas=document.createElement('canvas');
   const scale=Math.min(1,max/Math.max(image.naturalWidth,image.naturalHeight));
   canvas.width=Math.round(image.naturalWidth*scale);
   canvas.height=Math.round(image.naturalHeight*scale);
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
-  ctx.drawImage(image,0,0,canvas.width,canvas.height);
+  if (rotation) {
+    ctx.translate(canvas.width/2,canvas.height/2);
+    ctx.rotate(rotation*Math.PI/180);
+  }
+  ctx.drawImage(image,rotation ? -canvas.width/2 : 0,rotation ? -canvas.height/2 : 0,canvas.width,canvas.height);
   return ctx.getImageData(0,0,canvas.width,canvas.height);
 }
 
@@ -97,11 +101,40 @@ function agreement(base,color) {
   return Math.hypot(...base.map((value,index)=>value-color[index]))<125;
 }
 
-function buildLook(base, colors, side, top) {
+const brightness=([r,g,b])=>r*.213+g*.715+b*.072;
+
+function lensAppearance(raster, detection, rim) {
+  const evidence=detection.lensContours.map(lens=>{
+    const [left,bottom,right,top]=box(lens);
+    const width=right-left,height=top-bottom;
+    const inside=[], outside=[];
+    for (const x of [.32,.42,.5,.58,.68]) {
+      for (const y of [.37,.45,.54,.63]) inside.push([left+width*x,bottom+height*y]);
+      for (const y of [1.18,1.27,-.20]) {
+        const pointY=bottom+height*y;
+        if (pointY>.01 && pointY<.99) outside.push([left+width*x,pointY]);
+      }
+    }
+    return {inside:sampleColors(raster,inside),outside:sampleColors(raster,outside)};
+  });
+  if (evidence.some(item=>!item.inside)) return null;
+  const surface=evidence.map(item=>brightness(item.inside));
+  const balance=Math.abs(surface[0]-surface[1]);
+  const darkerThanOutside=evidence.every(item=>item.outside && brightness(item.outside)-brightness(item.inside)>37);
+  const darkRimEvidence=detection.lensPolarity==='darker-than-rim' && rim &&
+    surface.every(value=>value<145 && brightness(rim)-value>36);
+  const coloredLens=detection.lensPolarity==='tinted-surface' && surface.every(value=>value<175);
+  if (balance>35 || !(darkRimEvidence || darkerThanOutside || coloredLens)) return null;
+  return { lens:colorHex(evidence[0].inside.map((channel,i)=>(channel+evidence[1].inside[i])/2),.74),
+    opacity:surface.every(value=>value<105) ? .76 : .62 };
+}
+
+function buildLook(base, colors, side, top, tint) {
   const matching=colors.filter(item=>agreement(base,item.color));
   const blend=Math.min(.42,matching.length*.14);
   const rgb=[0,1,2].map(channel=>matching.length ? average(base[channel],middle(matching.map(item=>item.color[channel])),blend) : base[channel]);
-  const appearance={frame:colorHex(rgb,.56),lens:'#e0dfdc',opacity:.10};
+  const adjustment=brightness(rgb)>178 ? .74 : .56;
+  const appearance={frame:colorHex(rgb,adjustment),lens:'#e0dfdc',opacity:.10,...tint};
   if(top?.shaft || side?.shaft) appearance.temple=colorHex(top?.shaft || side.shaft,.50);
   if(side?.tip) appearance.tip=colorHex(side.tip,.60);
   return appearance;
@@ -116,6 +149,13 @@ function maxRelativeSkew(detected) {
   const [a,b]=detected.lensContours.map(box);
   const aWidth=a[2]-a[0], bWidth=b[2]-b[0];
   return 1-Math.min(aWidth,bWidth)/Math.max(aWidth,bWidth);
+}
+
+function residualRoll(detected) {
+  const [left,right]=detected.lensContours.map(box);
+  const dx=(right[0]+right[2]-left[0]-left[2])*detected.imageWidth;
+  const dy=(right[1]+right[3]-left[1]-left[3])*detected.imageHeight;
+  return -Math.atan2(dy,dx)*180/Math.PI;
 }
 
 function stillHere(signal) {
@@ -138,7 +178,7 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
   const evidence={profiles:{}};
   const savedAutoAppearance=project.modelProvenance?.autoAppearance || {};
   const overrides=Object.fromEntries(Object.entries(project.appearance || {}).filter(([key,value])=>savedAutoAppearance[key]!==value));
-  const frontal=[], rears=[], angles=[], sideCandidates={Left:[],Right:[]}, overheads=[];
+  const frontal=[], rears=[], angles=[], sideCandidates={Left:[],Right:[]}, overheads=[], retryFronts=[];
   const seen=new Set();
   for(let index=0;index<Math.min(assets.length,maxPhotos);index++) {
     const asset=assets[index], report=views[index], type=asset.view || '';
@@ -160,12 +200,13 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
         try {
           detected=detectLensContourFromPixels(raster,{oblique:type==='angle'});
           const rim=sampleColors(raster,detected.rimSamples);
-          const entry={asset,detected,report,rim,score:frontScore(detected,asset)};
+          const entry={asset,detected,report,rim,score:frontScore(detected,asset),tint:lensAppearance(raster,detected,rim)};
           if(type==='angle') angles.push(entry);
           else if(type==='back' && asset.id!==frontId) rears.push(entry);
           else frontal.push(entry);
         } catch(error) {
           report.note=error.message;
+          if ((asset.id===frontId || unknown || type==='front') && !error.message.includes('多组')) retryFronts.push({asset,report,url});
         }
       }
       if(asset.id===frontId || detected || (type!=='top' && !sideViews.has(type) && !unknown)) continue;
@@ -188,6 +229,25 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
       report.note=error.message;
     }
   }
+  if (!frontal.length) {
+    for (const {asset,report,url} of retryFronts.slice(0,5)) {
+      stillHere(signal);
+      let image;
+      try { image=await loadImage(url); } catch { continue; }
+      for (const rotation of [-8,8,-14,14]) {
+        await new Promise(resolve=>setTimeout(resolve,0));
+        stillHere(signal);
+        try {
+          const raster=pixelsFor(image,640,rotation);
+          const detected={...detectLensContourFromPixels(raster),rotation};
+          const rim=sampleColors(raster,detected.rimSamples);
+          frontal.push({asset,detected,report,rim,score:frontScore(detected,asset)-Math.abs(residualRoll(detected))*.09,
+            tint:lensAppearance(raster,detected,rim)});
+        } catch {}
+      }
+      if (frontal.length) break;
+    }
+  }
   views.slice(maxPhotos).forEach(report=>{report.note='超过单批可处理的照片数量，请选择较清晰的 24 张';});
   stillHere(signal);
   onProgress?.({done:Math.min(assets.length,maxPhotos),total:Math.min(assets.length,maxPhotos),name:''});
@@ -195,7 +255,7 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
   if(!best) throw new Error('本批没有识别到完整正面镜框。请补拍双镜片完整可见的正面照，再生成 3D');
   best.report.inferredView=best.asset.view==='front' ? undefined : 'front';
   best.report.uses.push('左右镜片开口','镜框比例');
-  best.report.note='';
+  best.report.note=best.detected.rotation ? '已校正拍摄时的画面倾斜' : '';
   let detected=best.detected;
   const back=rears.sort((a,b)=>b.score-a.score).find(entry=>{
     const merged=blendBack(detected,entry.detected);
@@ -265,16 +325,19 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
     model=createPhotoModel(project,best.asset,selectedParameters,'subject',detected.points,{detected,evidence});
   }
   if(model.parameters.frontGeometry?.outline) best.report.uses.push('镜框外沿与中梁');
+  else if(model.parameters.frontGeometry?.bridges?.length) best.report.uses.push('中梁位置与色泽');
   const coverage=Object.fromEntries(['Left','Right'].map(key=>[key,{
     side:!!evidence.profiles[key]?.side,top:!!evidence.profiles[key]?.top,
   }]));
   const fullProfile=!!top && selectedSides.length===2;
+  const estimatedSide=top && selectedSides.length===1 ? ['Left','Right'].find(side=>!coverage[side].side) : undefined;
+  if (best.tint) best.report.uses.push('镜片色调与透光预览');
   const autoAppearance=buildLook(best.rim || [56,56,56],colorViews,
-    selectedSides.sort((a,b)=>b.score-a.score)[0]?.result,top?.result);
+    selectedSides.sort((a,b)=>b.score-a.score)[0]?.result,top?.result,best.tint);
   const provenance={...model.modelProvenance,methodVersion:'photo-multiview-v1',dimensionSource:'photo-relative-preview',
     dimensionStatus:'pending',contourDetection:detected.method,views,
-    autoAppearance,
-    quality:{coverage,backAligned:!!back?.report.uses.includes('校正镜片开口'),frontOutline:!!model.parameters.frontGeometry?.outline,fullProfile},
+    autoAppearance,frontRotation:best.detected.rotation || 0,
+    quality:{coverage,backAligned:!!back?.report.uses.includes('校正镜片开口'),frontOutline:!!model.parameters.frontGeometry?.outline,fullProfile,estimatedSide},
   };
   return {
     ...model, modelProvenance:provenance,photoGeometryEvidence:evidence,

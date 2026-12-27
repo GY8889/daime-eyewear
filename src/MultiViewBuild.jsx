@@ -118,6 +118,10 @@ export default function MultiViewBuild({ project, update, onModel, onUpload, aut
       <Check size={16} aria-hidden="true"/>
       <p>{drift ? '照片已更新，请重新生成。' : '模型已生成，可旋转查看并与原图对照。'}</p>
     </div>}
+    {current && !drift && project.modelProvenance.quality && <p className="muted">
+      {!project.modelProvenance.quality.frontOutline && '镜圈外沿为估算。'}
+      {!project.modelProvenance.quality.fullProfile && '未覆盖的镜腿视角仍为估算。'}
+    </p>}
     {photos.length > 0 && <details className="workspace-details multiview-details">
       <summary>核对照片角度</summary>
       {originals.map(photo=><label className="multiview-photo" key={photo.id}>
