@@ -57,6 +57,21 @@ function modelPart(object,map,associations) {
   }
 }
 
+function frameMaterialColors(root,map,associations) {
+  const frame = new Set();
+  const other = new Set();
+  root.traverse(object=>{
+    if (!object.isMesh) return;
+    const part = modelPart(object,map,associations) || object.name;
+    if (/lens|^pad|nosepad/i.test(part)) return;
+    const colors = /frame|bridge/i.test(part) ? frame : other;
+    for (const material of [].concat(object.material || [])) {
+      if (material.color) colors.add('#'+material.color.getHexString());
+    }
+  });
+  return [...(frame.size ? frame : other)];
+}
+
 async function addUploadedTip(root,map,associations,replacement,signal) {
   const positive=replacement.side==='positive';
   const gltfName=positive?'tipPositiveX':'tipNegativeX';
@@ -258,7 +273,7 @@ const ModelViewer = forwardRef(function ModelViewer({
       state.controls.maxDistance = state.scale*5;
       redirectCamera(latest.current.view,state);
       setLoading(false);
-      latest.current.onReady?.({size:size.toArray(),partError,generated:parameters ? generatedMeasurements(parameters,replacement,root) : null});
+      if (latest.current.onReady) latest.current.onReady({size:size.toArray(),partError,frameColors:frameMaterialColors(root,modelMap,associations),generated:parameters ? generatedMeasurements(parameters,replacement,root) : null});
     };
     async function load() {
       try {
@@ -338,7 +353,7 @@ const ModelViewer = forwardRef(function ModelViewer({
     },
   }),[parameters,modelMap]);
 
-  return <div ref={host} className="model-viewer" style={{background: background === 'transparent' ? undefined : background}}>
+  return <div ref={host} className={'model-viewer'+(background==='transparent'?' checker-background':'')} style={background==='transparent'?undefined:{backgroundColor:background}}>
     {(loading || error || (!src && !parameters)) && <div className="model-fallback">
       {poster ? <img src={poster} alt="商品静态展示"/> : <Glasses size={40}/>}
       {loading ? <span>正在载入 3D 模型…</span> : error ? <span><RotateCcw size={15}/>{error}</span> : null}

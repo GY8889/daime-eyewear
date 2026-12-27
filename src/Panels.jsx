@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {ArrowDownToLine,Box,Check,Crosshair,ExternalLink,Image,PackageCheck,QrCode,RotateCcw,ScanLine,Sparkles,Undo2} from 'lucide-react';
 import {api,uploadFile,download,makeId} from './api.js';
 import {dimensionFields,initialAdjust,parts,viewLabels} from './project.js';
-import {asBlob,autoAdjust,clippingDelta,enhance,imageCanvas,photoStats,recommendBackground} from './photo.js';
+import {asBlob,autoAdjust,clippingDelta,enhance,imageCanvas,photoStats} from './photo.js';
 import GridCalibration from './GridCalibration.jsx';
 import {syncWorkbenchProject} from './sku-sync.js';
 import './sku-sync.css';
@@ -13,6 +13,7 @@ import PhotoProfileEditor from './PhotoProfileEditor.jsx';
 import PhotoModelCompare from './PhotoModelCompare.jsx';
 import {dw5877ProfileEvidence} from './dw5877-profile.js';
 import MultiViewBuild from './MultiViewBuild.jsx';
+import BackgroundPicker from './BackgroundPicker.jsx';
 
 const standardRenderViews=['front','angle','side','back','top','detail'];
 const portraitOptions=[['front','模特 · 正面','/portraits/front.jpg'],['angle','模特 · 斜视','/portraits/angle.jpg']];
@@ -437,12 +438,13 @@ export function CalibrationPanel({project,update,results,ready,toast,setMode,mea
   </>;
 }
 
-export function RenderPanel({project,cover,results,update,storeId,setMode,setView,setPortrait,viewer,toast,onOpenStore}) {
+export function RenderPanel({project,backgroundPicker,cover,results,update,storeId,setMode,setView,setPortrait,viewer,toast,onOpenStore}) {
   const [pending,setPending] = useState(false);
   const [syncing,setSyncing] = useState(false);
   const [syncError,setSyncError] = useState('');
   const syncLock=useRef(false);
-  const [transparent,setTransparent] = useState(project.renderSettings?.transparent ?? project.background==='transparent');
+  const transparent = project.renderSettings?.transparent ?? project.background==='transparent';
+  const renderBackground = transparent ? 'transparent' : project.background==='transparent' ? '#ffffff' : project.background;
   const [renderView,setRenderView] = useState(project.renderSettings?.view || 'angle');
   const [modelChoice,setModelChoice] = useState('');
   const [portraitBlob,setPortraitBlob] = useState(null);
@@ -463,14 +465,9 @@ export function RenderPanel({project,cover,results,update,storeId,setMode,setVie
   function settings(patch) {
     update(p=>({renderSettings:{...p.renderSettings,view:renderView,transparent,...patch}}));
   }
-  async function automaticBackground() {
+  function selectBackground(id,color) {
     resetPortrait();
-    try {
-      const color=await recommendBackground(cover?.url,project.appearance?.frame);
-      if(!active.current) return;
-      update(p=>({background:color,renderSettings:{...p.renderSettings,transparent:false}}));
-      setTransparent(false);
-    } catch(error) {toast(error.message);}
+    backgroundPicker.onChange(id,color);
   }
   async function previewPortrait(choice) {
     if(!viewer.current) {setMode('3d');return toast('请稍候，模型打开后再预览。');}
@@ -479,7 +476,7 @@ export function RenderPanel({project,cover,results,update,storeId,setMode,setVie
     try {
       const blob=await viewer.current.capture('front',true);
       const {portraitRender}=await import('./studio-portrait.js');
-      const result=await portraitRender({id:choice[0],label:choice[1],url:choice[2]},project,blob,transparent?'transparent':project.background);
+      const result=await portraitRender({id:choice[0],label:choice[1],url:choice[2]},project,blob,renderBackground);
       if(!active.current) return;
       portraitCache.current=URL.createObjectURL(result);
       setPortraitBlob(result);
@@ -501,7 +498,7 @@ export function RenderPanel({project,cover,results,update,storeId,setMode,setVie
         const result=await uploadFile(new File([blob],name,{type:'image/png'}));
         if(!active.current) return;
         update(p=>({renders:{...p.renders,[key]:result.url},renderSettings:{...p.renderSettings,view:renderView,transparent},
-          renderSnapshots:{...p.renderSnapshots,[key]:{url:result.url,background:project.background,appearance:project.appearance,
+          renderSnapshots:{...p.renderSnapshots,[key]:{url:result.url,background:renderBackground,appearance:project.appearance,
             parts:project.replacement,parameters:project.parameters,model:project.model,view:renderView,transparent,lighting:'studio-v1',createdAt:new Date().toISOString()}}}));
         toast('渲染图已保存，可进入发布环节');
       }
@@ -527,9 +524,9 @@ export function RenderPanel({project,cover,results,update,storeId,setMode,setVie
     {!hasModel&&<p className="panel-note">先在建模环节导入或生成眼镜模型，再选择角度出图。</p>}
     <label>出图角度<select value={renderView} onChange={e=>{setRenderView(e.target.value);settings({view:e.target.value});setView(e.target.value);setMode('3d');resetPortrait();}}>{standardRenderViews.map(k=><option value={k} key={k}>{viewLabels[k]}</option>)}</select></label>
     <details className="workspace-details" open><summary>背景与透明 PNG</summary>
-      <div className="small-action-row wrap"><button className="button light" disabled={pending || !cover} onClick={automaticBackground}>按商品颜色推荐</button><button className="button light" disabled={pending} onClick={()=>{resetPortrait();update({background:'transparent'});setTransparent(true);settings({transparent:true});}}>透明背景</button></div>
-      <label>纯色背景<input type="color" value={project.background==='transparent'?'#ffffff':project.background||'#e8ecdf'} onChange={e=>{resetPortrait();update({background:e.target.value});setTransparent(false);settings({transparent:false});}}/></label>
-      <label className="checkbox"><input type="checkbox" checked={transparent} onChange={e=>{resetPortrait();setTransparent(e.target.checked);settings({transparent:e.target.checked});}}/>导出透明 PNG</label>
+      <BackgroundPicker {...backgroundPicker} onChange={selectBackground}/>
+      <label>自定义纯色<input type="color" value={project.background==='transparent'?'#ffffff':project.background} onChange={e=>selectBackground('custom',e.target.value)}/></label>
+      <label className="checkbox"><input type="checkbox" checked={transparent} onChange={e=>{resetPortrait();settings({transparent:e.target.checked});}}/>导出透明 PNG</label>
     </details>
     <details className="workspace-details"><summary>模特试戴</summary>
       <div className="studio-portrait-options">{portraitOptions.map(choice=><button key={choice[0]} type="button" className="button light" disabled={pending || !hasModel} aria-pressed={!!portraitBlob&&modelChoice===choice[0]} onClick={()=>previewPortrait(choice)}><img src={choice[2]} alt=""/>{choice[1]}</button>)}</div>

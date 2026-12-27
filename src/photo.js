@@ -94,30 +94,5 @@ export function clippingDelta(before, after) {
   return Math.max(0, after.highlights - before.highlights);
 }
 
-export async function recommendBackground(url, frameColor) {
-  let channels;
-  if (/^#[a-f\d]{6}$/i.test(frameColor || '')) {
-    channels = frameColor.slice(1).match(/../g).map(value=>parseInt(value,16));
-  } else {
-    const canvas = await imageCanvas(url,100);
-    const pixels = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
-    const samples=[];
-    for (let i=0;i<pixels.length;i+=4) {
-      const values=[pixels[i],pixels[i+1],pixels[i+2]];
-      if (pixels[i+3]>190 && Math.min(...values)<227) samples.push(values);
-    }
-    if (!samples.length) return '#e8ecdf';
-    samples.sort((a,b)=>a[0]+a[1]+a[2]-b[0]-b[1]-b[2]);
-    channels=samples[Math.floor(samples.length*.64)];
-  }
-  const [red,green,blue]=channels;
-  const luminance=red*.2126+green*.7152+blue*.0722;
-  if (luminance>144) return blue>red+12?'#423936':'#34453f';
-  if (red>blue+12) return '#e2eae6';
-  if (blue>red+12) return '#eee5d7';
-  if (green>red+12) return '#f0e6df';
-  return '#e8ecdf';
-}
-
 export const asBlob = (canvas, type = 'image/png') => new Promise((resolve,reject) =>
   canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('无法导出图像')), type, .95));

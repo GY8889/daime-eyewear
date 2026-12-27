@@ -9,6 +9,8 @@ import {glassesCleanupMethod,subjectFor} from './subject-photo.js';
 import {extractGlassesPhoto} from './glasses-cleanup.js';
 import {multiviewPhotoSources,photoModelUsesAsset} from './photo-model.js';
 import ProjectPicker from './ProjectPicker.jsx';
+import BackgroundPicker from './BackgroundPicker.jsx';
+import {backgroundSelection,backgroundValue,recommendedBackground} from './backgrounds.js';
 
 const ModelViewer = lazy(() => import('./ModelViewer.jsx'));
 const StoreAdmin = lazy(() => import('./StoreAdmin.jsx'));
@@ -239,6 +241,9 @@ export default function App() {
   const activePicture = asset?.kind === 'pdf' ? pdf?.url : cleanVisible ? cleanPhoto.url : displayedImage?.url;
   const missing = required.filter(([key])=>!project.assets.some(a=>a.view===key || (key==='side'&&['left','right'].includes(a.view))));
   const sceneParams = project.modelKind==='photo' ? project.parameters : null;
+  const recommendation = recommendedBackground(project,ready?.frameColors);
+  const sceneBackground = backgroundValue(project,recommendation);
+  const backgroundPicker = {selection:backgroundSelection(project),background:sceneBackground,recommendation,onChange:changeBackground};
   const hasLocalModel = !!(project.model || sceneParams);
   const externalViewer = !hasLocalModel ? project.externalViewer : null;
   const hasModel = hasLocalModel || !!externalViewer;
@@ -308,8 +313,12 @@ export default function App() {
     const id = project.id;
     setProjects(items=>items.map(p=>p.id===id ? {...p,...(typeof patch==='function' ? patch(p) : patch)} : p));
   }
+  function changeBackground(backgroundPreset, background) {
+    update(p=>({backgroundPreset,background,renderSettings:{...p.renderSettings,transparent:background==='transparent'}}));
+  }
   function selectProject(p) {
     setProjectId(p.id);
+    setReady(null);
     setExternalOpen(false);
     setSelected(p.assets.find(a=>a.main)?.id || p.assets[0]?.id || '');
     setFilter('全部');
@@ -620,8 +629,9 @@ export default function App() {
     if(mode==='photo'&&showCompare&&zoom>100&&!pinMode&&!traceMode){e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX-pan.x,y:e.clientY-pan.y};}
   }} onPointerMove={e=>{if(drag.current)setPan({x:e.clientX-drag.current.x,y:e.clientY-drag.current.y});}} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
     <div className="canvas-corner-label"><span className="green-dot"/>{mode==='3d' && project.modelProvenance?.dimensionStatus==='pending'?'眼镜模型 · 比例待确认':usePortrait?'模特试戴预览':mode==='3d'?'3D 场景':align&&referenceLayers.length?(splitReferences?'分图对照':referenceLayers.length+' 层参考素材'):asset?.kind==='pdf'?'PDF 工程图':['cad','grid'].includes(asset?.view)?'工程参考':traceMode?'按顺序点选镜片开口':cleanVisible?'纯净图':showProcessed&&shownPhoto?'修图预览':'原图'}</div>
+    {mode==='3d' && hasLocalModel && !usePortrait && stage!==4 && <div className="canvas-background-control" onClick={event=>event.stopPropagation()}><BackgroundPicker {...backgroundPicker} compact/></div>}
     {mode==='3d' && externalViewer && <div className="external-model-viewer">{externalOpen?<iframe key={project.id+externalRetry} title={project.name+' 三维模型'} src={externalViewer.embedUrl || externalViewer.url} allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerPolicy="no-referrer"/>:<div className="external-model-intro"><img src={cover?.url} alt={project.name}/><strong>{project.name}</strong><p>来自二维码的三维分享，点击打开可旋转查看。</p><a className="button button-primary" href={externalViewer.url} target="_blank" rel="noreferrer">打开原 3D 分享 ↗</a><small>模型编辑与本地渲染需要该款原始 GLB。</small></div>}<div className="external-model-actions"><button className="button light" onClick={()=>{setExternalOpen(true);setExternalRetry(value=>value+1);}}>{externalOpen?'重新加载':'尝试站内预览'}</button><a className="button light" href={externalViewer.url} target="_blank" rel="noreferrer">打开原 3D 页面 ↗</a></div></div>}
-    {mode==='3d' && hasLocalModel && <div className={usePortrait?'portrait-model-source':'studio-model-source'}><Suspense fallback={<span className="canvas-empty">正在准备 3D…</span>}><ModelViewer key={project.id} ref={viewer} src={project.model} poster={subject?.url} background={project.background} view={threeView} resetSignal={resetSignal} parameters={sceneParams} appearance={project.appearance} replacement={project.replacement} modelMap={project.modelMap} onReady={setReady}/></Suspense></div>}
+    {mode==='3d' && hasLocalModel && <div className={usePortrait?'portrait-model-source':'studio-model-source'}><Suspense fallback={<span className="canvas-empty">正在准备 3D…</span>}><ModelViewer key={project.id} ref={viewer} src={project.model} poster={subject?.url} background={sceneBackground} view={threeView} resetSignal={resetSignal} parameters={sceneParams} appearance={project.appearance} replacement={project.replacement} modelMap={project.modelMap} onReady={setReady}/></Suspense></div>}
     {usePortrait ? <img className="studio-portrait" src={portrait} alt="选定模特的试戴渲染"/> : mode==='3d' ? null
       : asset?.kind==='archive' ? <div className="canvas-empty"><Archive size={38}/><strong>工程原文件已归档</strong><span>{stepAvailable&&/\.st(?:e)?p$/i.test(asset.name)?'可生成 STEP 的 GLB 预览。':'补交 PNG、PDF 或 GLB 后可在工作台查看。'}</span><div className="small-action-row"><a className="button" href={asset.url} download={asset.name}><ArrowDownToLine size={15}/>下载原件</a>{stepAvailable&&/\.st(?:e)?p$/i.test(asset.name)&&<button className="button button-primary" disabled={busy} onClick={e=>{e.stopPropagation();convertStep();}}><Box size={15}/>{busy?'转换中…':'转换预览'}</button>}</div></div>
       : showStagePhoto || asset?.kind==='pdf' ? <div className={'photo-surface '+(asset?.view==='cad'?' drawing-photo':'')} style={photoSurfaceStyle}>
@@ -807,8 +817,8 @@ export default function App() {
             {stage===2 && <CalibrationPanel project={project} update={update} results={results} ready={ready} toast={setToast} setMode={setMode} measure={measure} setMeasure={setMeasure} setMeasurementPoints={setMeasurementPoints}/>}
             {stage===3 && externalViewer && <p className="panel-note">{externalViewer.provider} 分享模型，可直接旋转查看。<a href={externalViewer.url} target="_blank" rel="noreferrer">打开原始 3D</a>。上传该款 GLB 后可设置尺寸、换件并渲染。</p>}
             {stage===3 && <BuildingPanel project={project} activeAssetId={selected} update={update} toast={setToast} setMode={setMode} setThreeView={setThreeView} traceMode={traceMode} setTraceMode={setTraceMode} tracePoints={tracePoints} setTracePoints={setTracePoints} selectAsset={selectAsset} ready={ready}/>}
-            {stage===4 && <RenderPanel key={project.id} project={project} cover={cover} results={results} update={update} storeId={storeId} setMode={setMode} setView={setThreeView} setPortrait={setPortrait} viewer={viewer} toast={setToast} onNext={()=>openStep(5)} onOpenStore={openStoreSku}/>}
-            {stage===5 && <PublishPanel key={project.id} project={project} cover={cover} results={results} update={update} storeId={storeId} setMode={setMode} setView={setThreeView} viewer={viewer} toast={setToast} onOpenStore={openStoreSku}/>}
+            {stage===4 && <RenderPanel key={project.id} project={{...project,background:sceneBackground}} backgroundPicker={backgroundPicker} cover={cover} results={results} update={update} storeId={storeId} setMode={setMode} setView={setThreeView} setPortrait={setPortrait} viewer={viewer} toast={setToast} onNext={()=>openStep(5)} onOpenStore={openStoreSku}/>}
+            {stage===5 && <PublishPanel key={project.id} project={{...project,background:sceneBackground}} cover={cover} results={results} update={update} storeId={storeId} setMode={setMode} setView={setThreeView} viewer={viewer} toast={setToast} onOpenStore={openStoreSku}/>}
           </div>
           <footer className="inspector-footer">
             {stage>0 && <button className="button light" title="上一步" onClick={()=>openStep(stage-1)}><ArrowLeft size={16}/></button>}

@@ -289,7 +289,7 @@ function ProductDetail({ product, measurement, openFit, buy, back }) {
     <section className="cu-detail">
       <div className="cu-gallery">
         <div className="cu-gallery-main">
-          {mode === 'three' && model ? <ModelViewer key={product.id} src={model} poster={current?.url || product.cover} view={cameraViews[current?.view] || 'angle'} background="#edf0e7" modelMap={product.modelMap}/>
+          {mode === 'three' && model ? <ModelViewer key={product.id} src={model} poster={current?.url || product.cover} view={cameraViews[current?.view] || 'angle'} background={/^#[\da-f]{6}$/i.test(product.snapshot?.background) ? product.snapshot.background : '#edf0e7'} modelMap={product.modelMap}/>
             : current?.url ? <img src={current.url} alt={product.name + ' ' + (photoViews[current.view] || current.view || '')}/> : <Glasses size={80}/>}
           {mode === 'photo' && current && <button type="button" className="cu-zoom" aria-label="放大照片" onClick={() => setZoom(true)}><Maximize2 size={17}/></button>}
         </div>
