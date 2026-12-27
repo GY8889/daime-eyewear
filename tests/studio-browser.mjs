@@ -156,10 +156,14 @@ try {
   await page.getByLabel('局部模型单位').selectOption('mm');
   await page.getByRole('button',{name:'替换所选侧脚套'}).click();
   await assertText('局部脚套已对位');
+  await step('素材').click();
+  await page.getByRole('button',{name:'3D 模型',exact:true}).click();
   const [partModel]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'导出 GLB'}).click()]);
   const partBytes=await readFile(await partModel.path());
   const partScene=JSON.parse(partBytes.subarray(20,20+partBytes.readUInt32LE(12)).toString());
   assert.ok(partScene.nodes.some(node=>node.name==='Tip_Right_Imported'));
+  await step('建模').click();
+  await page.getByText('节点与配件',{exact:true}).click();
   await page.getByRole('button',{name:'撤销',exact:true}).click();
 
   console.log('Studio passed real model part replacement, unit rejection, undo and export.');
@@ -170,6 +174,8 @@ try {
   await page.getByRole('button',{name:'生成可旋转模型'}).click();
   await page.locator('.model-fallback').waitFor({state:'hidden',timeout:25000});
   await assertText('场景范围');
+  await step('素材').click();
+  await page.getByRole('button',{name:'3D 模型',exact:true}).click();
   const [model] = await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'导出 GLB'}).click()]);
   assert.equal((await readFile(await model.path())).subarray(0,4).toString(),'glTF');
   await step('校验').click();

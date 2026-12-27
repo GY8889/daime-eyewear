@@ -164,7 +164,8 @@ try {
           await page.getByRole('button',{name:new RegExp(name)}).click();
           await page.getByLabel('标称 mm').fill(value);
         }
-        await step.getByRole('button',{name:'建模'}).click();
+        await step.getByRole('button',{name:'素材'}).click();
+        await page.getByRole('button',{name:'3D 模型',exact:true}).click();
         await page.getByRole('button',{name:'重新生成 3D 模型'}).click();
         await page.getByRole('button',{name:'正在生成 3D…'}).waitFor({state:'hidden'});
         assert.equal(await page.locator('.multiview-error').count(),0);

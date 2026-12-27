@@ -68,6 +68,10 @@ try {
 
   await page.getByRole('button',{name:'3D 模型',exact:true}).click();
   await page.getByText('模型已生成，可旋转查看并与原图对照。').waitFor({timeout:60000});
+  assert.match(await page.locator('.step-nav [aria-current=step]').innerText(),/素材/);
+  await page.locator('.asset-tabs').getByRole('button',{name:'3D',exact:true}).click();
+  await page.getByRole('button',{name:/生成的 3D 模型/}).click();
+  await page.getByRole('heading',{name:'模型素材',exact:true}).waitFor();
   await page.locator('.view-toggle').getByRole('button',{name:'照片',exact:true}).click();
   await page.getByRole('button',{name:'3D 模型',exact:true}).click();
   assert.equal(await page.getByRole('button',{name:'3D 模型',exact:true}).getAttribute('aria-pressed'),'true');
@@ -151,6 +155,7 @@ try {
   assert.equal(await phone.locator('.model-viewer canvas').count(),0);
   await phone.getByRole('button',{name:'3D 模型',exact:true}).click();
   await phone.getByText('模型已生成，可旋转查看并与原图对照。').waitFor({timeout:60000});
+  assert.match(await phone.locator('.step-nav [aria-current=step]').innerText(),/素材/);
   await phone.getByRole('button',{name:'对照实拍与模型'}).click({timeout:35000});
   await phone.getByRole('dialog',{name:'实拍与模型对照'}).getByAltText('同角度 3D 模型').waitFor();
   assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));

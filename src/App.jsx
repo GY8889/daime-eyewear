@@ -2,7 +2,7 @@ import React, {useEffect,useRef,useState,lazy,Suspense} from 'react';
 import {Aperture, Archive, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, Box, Check, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, CloudUpload, Expand, Focus, Glasses, House, Image, Images, LayoutGrid, ListChecks, Menu, Plus, QrCode, RotateCcw, ScanLine, Sparkles, Store, Upload, X} from 'lucide-react';
 import {api, uploadFile, makeId} from './api.js';
 import {captureProjects,defaultProjects,dimensionFields,exampleDrawings,identifyFile,inspection,parts,timeText,viewLabels} from './project.js';
-import {BuildingPanel,CalibrationPanel,PhotoPanel,PublishPanel,RenderPanel} from './Panels.jsx';
+import {BuildingPanel,CalibrationPanel,ModelMaterialPanel,PhotoPanel,PublishPanel,RenderPanel} from './Panels.jsx';
 import {editReference,pdfPage,referenceFor,ReferenceImage,ReferenceLayers} from './ReferenceLayers.jsx';
 import {asBlob,enhance} from './photo.js';
 import {glassesCleanupMethod,subjectFor} from './subject-photo.js';
@@ -58,7 +58,7 @@ function Help({close}) {
   return <div className="modal-backdrop" onClick={close}><section className="dialog" role="dialog" aria-modal="true" aria-label="工作台帮助" onClick={e=>e.stopPropagation()}>
     <div className="dialog-heading"><h2>工作台帮助</h2><button className="icon-button" aria-label="关闭" onClick={close}><X size={19}/></button></div>
     <p>批量上传同一款的正面、背面、左右侧、俯视和 45° 照片。主画布可查看原图，或用「智能去背」生成透明背景图。</p>
-    <p>点击主画布的「3D 模型」生成或查看模型，再核对尺寸、渲染商品图并发布。</p>
+    <p>在「素材」主画布点击「3D 模型」生成或查看模型，再核对尺寸、渲染商品图并发布。</p>
     <p>本地使用示例门店。店铺公开访问、微信扫码和支付等状态以当前环境为准。</p>
   </section></div>;
 }
@@ -365,9 +365,21 @@ export default function App() {
     if (hasModel) {
       setMode('3d');
     } else if (canBuildPhotos) {
-      openStep(3);
+      if (stage!==0) openStep(0);
+      setMode('3d');
       setAutoBuild(true);
     }
+  }
+  function showMultiview(result) {
+    setSelected(result.modelProvenance.sourceId);
+    setReady(null);
+    setTraceMode(false);
+    setTracePoints([]);
+    update({...result,modelKind:'photo',model:null,modelMap:null,modelPreview:null,unit:'mm',
+      measured:{},pointNotes:{},renders:{},renderSnapshots:{},replacement:null,replacementUndo:null});
+    setMode('3d');
+    setThreeView('angle');
+    setToast('多角度模型已生成');
   }
   function selectAsset(a) {
     setSelected(a.id);
@@ -627,7 +639,7 @@ export default function App() {
         {traceMode && tracePoints.length>1 && <svg className="trace-contour-lines" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true"><polygon points={tracePoints.map(([x,y])=>x+','+(1-y)).join(' ')} fill="none" stroke="#397245" strokeWidth="1.5" vectorEffect="non-scaling-stroke"/></svg>}
         {traceMode && tracePoints.map(([x,y],i)=><span className="point-pin trace-marker" key={i} title={'拖动轮廓点 '+(i+1)} style={{left:(x*100)+'%',top:((1-y)*100)+'%'}} onClick={event=>event.stopPropagation()} onPointerDown={event=>{event.preventDefault();event.stopPropagation();traceDrag.current=i;event.currentTarget.setPointerCapture(event.pointerId);}} onPointerMove={moveContourPoint} onPointerUp={()=>{traceDrag.current=null;}} onPointerCancel={()=>{traceDrag.current=null;}}>{tracePoints.length<16 || i%5===0?i+1:''}</span>)}
       </div> : <div className="canvas-empty"><Glasses size={42}/><strong>添加同款商品素材</strong><button className="button" onClick={()=>input.current.click()}><Upload size={15}/>上传文件</button></div>}
-    {mode==='3d' && !hasModel && <div className="canvas-empty"><Box size={42}/><strong>当前款式还没有 3D 模型</strong><button className="button button-primary" onClick={()=>openStep(3)}>进入建模</button></div>}
+    {mode==='3d' && !hasModel && <div className="canvas-empty"><Box size={42}/><strong>模型预览</strong><span>生成完成后可在此旋转查看。</span></div>}
     {measure && <div className="canvas-note">{measure.title} · 请选择第 {measurementPoints.length+1} 个测点</div>}
     {!usePortrait && !externalViewer && <div className="canvas-tools" onClick={e=>e.stopPropagation()}>
       {mode==='photo' && <><button disabled={zoom<=50} aria-label="缩小" onClick={()=>setZoom(n=>Math.max(50,n-25))}>−</button><button className="zoom-value" onClick={()=>{setZoom(100);setPan({x:0,y:0});}}>{zoom}%</button><button disabled={zoom>=225} aria-label="放大" onClick={()=>setZoom(n=>Math.min(225,n+25))}>+</button></>}
@@ -689,7 +701,7 @@ export default function App() {
         </div>
       </div>
       <nav className="step-nav" aria-label="工作台步骤">
-        {stages.map(({name,icon:Icon,sub},i)=><button type="button" key={name} className={stage===i?'active':''} onClick={()=>openStep(i)}>
+        {stages.map(({name,icon:Icon,sub},i)=><button type="button" key={name} className={stage===i?'active':''} aria-current={stage===i?'step':undefined} onClick={()=>openStep(i)}>
           <span className="step-icon"><Icon size={18} strokeWidth={1.8}/></span><span className="step-caption"><strong>{name}</strong><small>{sub}</small></span>{i!==stages.length-1&&<ChevronRight className="step-chevron" size={15}/>}
         </button>)}
       </nav>
@@ -699,12 +711,17 @@ export default function App() {
           {assetMenu && <div className="asset-menu"><button onClick={()=>{setAssetMenu(false);setShowNew(true);}}><Plus size={15}/>新建款式</button><button onClick={()=>{setAssetMenu(false);input.current.click();}}><Upload size={15}/>上传文件</button></div>}
           <div className="asset-tabs">{tabs.map(t=><button key={t} className={t===filter?'active':''} onClick={()=>setFilter(t)}>{t}</button>)}</div>
           <div className="asset-list">
+            {sceneParams && (filter==='全部' || filter==='3D') && <button type="button" className={'asset-row '+(mode==='3d'?'active':'')} onClick={openModelView}>
+              <div className="asset-thumb"><Box size={22}/></div>
+              <span className="asset-caption"><strong>生成的 3D 模型</strong><small>当前款式</small></span>
+              {mode==='3d' && <Check size={15} className="asset-check"/>}
+            </button>}
             {assets.map(a=><button className={'asset-row '+(a.id===selected?'active':'')} key={a.id} onClick={()=>selectAsset(a)}>
               <div className="asset-thumb">{a.kind==='image'?<img src={a.url} alt=""/>:['model','external-model'].includes(a.kind)?<Box size={22}/>:<Archive size={20}/>}</div>
               <span className="asset-caption"><strong>{['model','external-model'].includes(a.kind)?'产品 3D 模型':(a.view==='unassigned'?a.name:photoViewLabels[a.view] || a.name)}</strong><small>{a.view==='unassigned'?'待识别视角 · ':''}{a.part?parts[a.part]+' · ':''}{a.name.split('.').pop().toUpperCase()}{a.kind==='archive'?(stepAvailable&&/\.st(?:e)?p$/i.test(a.name)?' · 可转换':' · 待补交预览'):a.kind==='pdf'?' · 可预览':''}</small></span>
               {a.main?<span className="main-asset">主图</span>:a.id===selected?<Check size={15} className="asset-check"/>:null}
             </button>)}
-            {!assets.length && <p className="muted inbox-empty">这里暂无素材。</p>}
+            {!assets.length && !(sceneParams && (filter==='全部' || filter==='3D')) && <p className="muted inbox-empty">这里暂无素材。</p>}
           </div>
           <div className={'upload-zone '+(fileDrag?'dragging':'')} role="button" tabIndex={0} onClick={()=>input.current.click()} onKeyDown={e=>{if(e.key==='Enter')input.current.click();}} onDragOver={e=>{e.preventDefault();setFileDrag(true);}} onDragLeave={()=>setFileDrag(false)} onDrop={e=>{e.preventDefault();setFileDrag(false);importFiles(e.dataTransfer.files);}}>
             <CloudUpload size={24}/><strong>{busy?'正在导入文件…':'上传或拖放素材'}</strong><small>JPG、PNG、PDF、GLB 等</small>
@@ -745,9 +762,12 @@ export default function App() {
         </section>
 
         <aside className="studio-card inspector">
-          <header className="panel-header"><span className="panel-icon">{React.createElement(stages[stage].icon,{size:19})}</span><div><h2>{fitText[stages[stage].name]}</h2><p>{stages[stage].sub}</p></div></header>
+          <header className="panel-header"><span className="panel-icon">{React.createElement(stages[stage].icon,{size:19})}</span><div><h2>{stage===0 && mode==='3d'?'模型素材':fitText[stages[stage].name]}</h2><p>{stages[stage].sub}</p></div></header>
           <div className="inspector-body">
-            {stage===0 && <>
+            {stage===0 && mode==='3d' && (externalViewer
+              ? <p className="panel-note">{externalViewer.provider} 分享模型。<a href={externalViewer.url} target="_blank" rel="noreferrer">打开原始 3D</a></p>
+              : <ModelMaterialPanel key={project.id} project={project} update={update} toast={setToast} viewer={viewer} ready={ready} onModel={showMultiview} onUpload={()=>input.current?.click()} autoBuild={autoBuild} onAutoBuild={()=>setAutoBuild(false)}/>)}
+            {stage===0 && mode==='photo' && <>
               {asset ? <>
                 <div className="section-title">当前素材</div>
                 <div className="asset-file"><Image size={18}/><span>{asset.name}<small>{asset.size?(asset.size/1024).toFixed(0)+' KB':asset.kind==='archive'?'工程归档':'源文件'}{asset.bundled?' · 依赖已合并':''}</small></span></div>
@@ -786,7 +806,7 @@ export default function App() {
             </>}
             {stage===2 && <CalibrationPanel project={project} update={update} results={results} ready={ready} toast={setToast} setMode={setMode} measure={measure} setMeasure={setMeasure} setMeasurementPoints={setMeasurementPoints}/>}
             {stage===3 && externalViewer && <p className="panel-note">{externalViewer.provider} 分享模型，可直接旋转查看。<a href={externalViewer.url} target="_blank" rel="noreferrer">打开原始 3D</a>。上传该款 GLB 后可设置尺寸、换件并渲染。</p>}
-            {stage===3 && <BuildingPanel project={project} activeAssetId={selected} update={update} toast={setToast} setMode={setMode} setThreeView={setThreeView} traceMode={traceMode} setTraceMode={setTraceMode} tracePoints={tracePoints} setTracePoints={setTracePoints} selectAsset={selectAsset} viewer={viewer} ready={ready} onUpload={()=>input.current?.click()} autoBuild={autoBuild} onAutoBuild={()=>setAutoBuild(false)}/>}
+            {stage===3 && <BuildingPanel project={project} activeAssetId={selected} update={update} toast={setToast} setMode={setMode} setThreeView={setThreeView} traceMode={traceMode} setTraceMode={setTraceMode} tracePoints={tracePoints} setTracePoints={setTracePoints} selectAsset={selectAsset} ready={ready}/>}
             {stage===4 && <RenderPanel key={project.id} project={project} cover={cover} results={results} update={update} storeId={storeId} setMode={setMode} setView={setThreeView} setPortrait={setPortrait} viewer={viewer} toast={setToast} onNext={()=>openStep(5)} onOpenStore={openStoreSku}/>}
             {stage===5 && <PublishPanel key={project.id} project={project} cover={cover} results={results} update={update} storeId={storeId} setMode={setMode} setView={setThreeView} viewer={viewer} toast={setToast} onOpenStore={openStoreSku}/>}
           </div>

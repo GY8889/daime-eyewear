@@ -8,7 +8,7 @@ import {syncWorkbenchProject} from './sku-sync.js';
 import './sku-sync.css';
 import {detectLensContour} from './lens-contour.js';
 import {subjectFor} from './subject-photo.js';
-import {createPhotoModel,matchesPhotoModelSource,normalizePhotoContour,photoModelDefaults,photoModelSources,suggestPhotoModelDimensions} from './photo-model.js';
+import {createPhotoModel,matchesPhotoModelSource,multiviewPhotoSources,normalizePhotoContour,photoModelDefaults,photoModelSources,suggestPhotoModelDimensions} from './photo-model.js';
 import PhotoProfileEditor from './PhotoProfileEditor.jsx';
 import PhotoModelCompare from './PhotoModelCompare.jsx';
 import {dw5877ProfileEvidence} from './dw5877-profile.js';
@@ -122,7 +122,28 @@ export function PhotoPanel({project,image,update,toast,setAlign,setMode,showComp
   </>;
 }
 
-export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMode,setTraceMode,tracePoints,setTracePoints,selectAsset,viewer,ready,activeAssetId,onUpload,autoBuild,onAutoBuild}) {
+export function ModelMaterialPanel({project,update,toast,viewer,ready,onModel,onUpload,autoBuild,onAutoBuild}) {
+  const [compareModel,setCompareModel] = useState(false);
+  const modelPhoto = photoModelSources(project).find(item=>matchesPhotoModelSource(project.modelProvenance,item));
+  const hasLocalModel = Boolean(project.model || project.parameters);
+  const generate = <MultiViewBuild project={project} update={update} onModel={onModel} onUpload={onUpload} autoBuild={autoBuild} onAutoBuild={onAutoBuild}/>;
+  return <>
+    {hasLocalModel && <div className="small-action-row wrap">
+      {modelPhoto && <button type="button" className="button light" disabled={!ready} onClick={()=>setCompareModel(true)}>对照实拍与模型</button>}
+      <button type="button" className="button light" disabled={!ready} onClick={()=>viewer.current?.exportModel().then(blob=>download(blob,project.sku+'.glb')).catch(error=>toast(error.message))}><ArrowDownToLine size={15}/>导出 GLB</button>
+    </div>}
+    {compareModel && modelPhoto && <PhotoModelCompare photo={modelPhoto} project={project} viewer={viewer} close={()=>setCompareModel(false)}/>}
+    {hasLocalModel && project.modelKind==='import' ? <>
+      <p className="panel-note">已导入工程模型。可旋转查看、切换视角或导出 GLB。</p>
+      {multiviewPhotoSources(project).length>0 && <details className="workspace-details">
+        <summary>从照片生成替代模型</summary>
+        {generate}
+      </details>}
+    </> : generate}
+  </>;
+}
+
+export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMode,setTraceMode,tracePoints,setTracePoints,selectAsset,ready,activeAssetId}) {
   const sources = photoModelSources(project);
   const preferredSource = () => sources.find(item=>item.id===activeAssetId && item.view==='front') || sources.find(item=>matchesPhotoModelSource(project.photoModelDraft,item)) || sources.find(item=>item.view==='front') || sources[0];
   const [sourceId,setSourceId] = useState(()=>preferredSource()?.id || '');
@@ -136,7 +157,6 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
   const [contourPoints,setContourPoints] = useState(savedDraft?.contourPoints || []);
   const [buildError,setBuildError] = useState('');
   const [detecting,setDetecting] = useState(false);
-  const [compareModel,setCompareModel] = useState(false);
   const detectionRevision = useRef(0);
   useEffect(()=>()=>{detectionRevision.current++;},[]);
   const [partChoice,setPartChoice] = useState(project.replacement?.id || '');
@@ -291,33 +311,7 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
     finally{setUploadingPart(false);}
   }
   const selected = partsLibrary.find(p=>p.id===partChoice);
-  const modelPhoto = sources.find(item=>matchesPhotoModelSource(project.modelProvenance,item));
-  function showMultiview(result) {
-    const image = sources.find(item=>item.id===result.modelProvenance.sourceId);
-    if (image) {
-      setSourceId(image.id);
-      selectAsset(image);
-    }
-    setParams(result.parameters);
-    setContourMode(result.photoModelDraft?.contourMode || 'subject');
-    setContourPoints(result.photoModelDraft?.contourPoints || []);
-    setEvidence(false);
-    setBuildError('');
-    setTraceMode(false);
-    setTracePoints([]);
-    update({ ...result, modelKind:'photo', model:null, modelMap:null, modelPreview:null, unit:'mm',
-      measured:{}, pointNotes:{}, renders:{}, renderSnapshots:{}, replacement:null, replacementUndo:null });
-    setMode('3d');
-    setThreeView('angle');
-    toast('多角度模型已生成');
-  }
   return <>
-    <MultiViewBuild key={project.id} project={project} update={update} onModel={showMultiview} onUpload={onUpload} autoBuild={autoBuild} onAutoBuild={onAutoBuild}/>
-    {modelPhoto && <button type="button" className="button light full" disabled={!ready} onClick={()=>setCompareModel(true)}>对照实拍与模型</button>}
-    {compareModel && modelPhoto && <PhotoModelCompare photo={modelPhoto} project={project} viewer={viewer} close={()=>setCompareModel(false)}/>}
-    {project.assets.some(a=>a.kind==='model' && !a.part) && <details className="workspace-details"><summary>导入的 3D 模型</summary>
-      {project.assets.filter(a=>a.kind==='model' && !a.part).map(a=><button key={a.id} className="button light full in-panel" onClick={()=>selectAsset(a)}><Box size={15}/>{a.name}</button>)}
-    </details>}
     <details className="workspace-details"><summary>高级 · 尺寸与轮廓复核</summary>
       {ready && <p className="panel-note">场景范围 {ready.size.map(n=>n.toFixed(2)).join(' × ')} {project.modelMap || project.modelKind==='photo' ? 'mm / 已映射':'场景单位'}</p>}
       <label>建模正面照片<select value={photo?.id || ''} onChange={event=>{const item=sources.find(source=>source.id===event.target.value);setSourceId(event.target.value);if(item)selectAsset(item);}}>
@@ -406,7 +400,6 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
       <label className="checkbox"><input type="checkbox" checked={!!appearance.metal} onChange={e=>update({appearance:{...appearance,metal:e.target.checked},renders:{},renderSnapshots:{}})}/>金属镜架材质</label>
       <button className="button light" onClick={()=>update({appearance:null,renders:{},renderSnapshots:{}})}><RotateCcw size={14}/>还原原始材质</button>
     </details>
-    <button className="button light full" disabled={!ready} onClick={()=>viewer.current?.exportModel().then(blob=>download(blob,project.sku+'.glb')).catch(error=>toast(error.message))}><ArrowDownToLine size={15}/>导出 GLB</button>
   </>;
 }
 
