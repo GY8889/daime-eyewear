@@ -69,21 +69,30 @@ function enclosingFrame(hole, holeLabels, frameLabels, width, frameGroups) {
   return ranked[0]?.[1] >= total * .85 ? ranked[0][0] : null;
 }
 
-function radialContour(hole, labels, width, height) {
+function radialContour(hole, labels, width, height, frameLabels) {
   const [cx, cy] = hole.center;
   const points = [];
+  const outer = [];
+  const maxRim = Math.max(3, hole.width * .105);
   for (let angleIndex = 0; angleIndex < 40; angleIndex++) {
     const angle = angleIndex * Math.PI * 2 / 40;
     const dx = Math.cos(angle), dy = Math.sin(angle);
     let previous = null;
+    let lastRadius = 0;
     for (let radius = .5; radius <= Math.max(hole.width, hole.height) * 1.5; radius += .5) {
       const x = cx + dx * radius, y = cy + dy * radius;
       const roundedX = Math.round(x), roundedY = Math.round(y);
       if (roundedX < 0 || roundedY < 0 || roundedX >= width || roundedY >= height) break;
-      if (labels[roundedY * width + roundedX] === hole.label) previous = [x, y];
+      if (labels[roundedY * width + roundedX] === hole.label) { previous = [x, y]; lastRadius = radius; }
     }
     if (!previous) throw new Error(retryMessage);
     points.push([previous[0] / (width - 1), 1 - previous[1] / (height - 1)]);
+    let rim = .8;
+    for (; rim < maxRim; rim += .5) {
+      const x = Math.round(cx + dx * (lastRadius + rim)), y = Math.round(cy + dy * (lastRadius + rim));
+      if (x < 0 || x >= width || y < 0 || y >= height || frameLabels[y * width + x] !== hole.frame) break;
+    }
+    outer.push(rim < maxRim ? rim : null);
   }
   if (new Set(points.map(point => point.map(value => value.toFixed(4)).join(','))).size < 32) throw new Error(retryMessage);
   let smooth = points;
@@ -91,7 +100,109 @@ function radialContour(hole, labels, width, height) {
     smooth = smooth.map((point,index) => point.map((value,axis) =>
       (smooth[(index + smooth.length - 1) % smooth.length][axis] + value * 2 + smooth[(index + 1) % smooth.length][axis]) / 4));
   }
-  return smooth;
+  const observed = outer.filter(value => value != null).sort((a, b) => a - b);
+  const typical = observed[Math.floor(observed.length / 2)];
+  const ring = observed.length >= 18 ? points.map(([x, y], index) => {
+    const angle = index * Math.PI * 2 / points.length;
+    const thickness = outer[index] ?? typical;
+    return [x * (width - 1) + Math.cos(angle) * thickness, (1 - y) * (height - 1) + Math.sin(angle) * thickness];
+  }) : null;
+  return { points: smooth, ring };
+}
+
+function fillPolygon(mask, width, height, polygon) {
+  const top = Math.max(0, Math.ceil(Math.min(...polygon.map(point => point[1]))));
+  const bottom = Math.min(height - 1, Math.floor(Math.max(...polygon.map(point => point[1]))));
+  for (let y = top; y <= bottom; y++) {
+    const intersections = [];
+    for (let i = 0; i < polygon.length; i++) {
+      const [ax, ay] = polygon[i], [bx, by] = polygon[(i + 1) % polygon.length];
+      if ((ay > y) !== (by > y)) intersections.push(ax + (bx - ax) * (y - ay) / (by - ay));
+    }
+    intersections.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < intersections.length; i += 2) {
+      const start = Math.max(0, Math.ceil(intersections[i]));
+      const end = Math.min(width - 1, Math.floor(intersections[i + 1]));
+      if (start <= end) mask.fill(1, y * width + start, y * width + end + 1);
+    }
+  }
+}
+
+function simplifyPath(points, tolerance) {
+  const first = points[0], last = points.at(-1);
+  const dx = last[0] - first[0], dy = last[1] - first[1], length = dx * dx + dy * dy;
+  let index = 0, farthest = tolerance ** 2;
+  for (let i = 1; i < points.length - 1; i++) {
+    const x = points[i][0] - first[0], y = points[i][1] - first[1];
+    const t = length ? Math.max(0, Math.min(1, (x * dx + y * dy) / length)) : 0;
+    const distance = (x - t * dx) ** 2 + (y - t * dy) ** 2;
+    if (distance > farthest) { farthest = distance; index = i; }
+  }
+  return index ? [...simplifyPath(points.slice(0, index + 1), tolerance).slice(0, -1),
+    ...simplifyPath(points.slice(index), tolerance)] : [first, last];
+}
+
+function outsideBoundary(component, width, height) {
+  const stride = width + 1;
+  const edges = new Map();
+  const edge = (from, to) => {
+    const links = edges.get(from) || [];
+    links.push(to);
+    edges.set(from, links);
+  };
+  for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+    const index = y * width + x;
+    if (!component(index)) continue;
+    const corner = y * stride + x;
+    if (!component(index - width)) edge(corner, corner + 1);
+    if (!component(index + 1)) edge(corner + 1, corner + stride + 1);
+    if (!component(index + width)) edge(corner + stride + 1, corner + stride);
+    if (!component(index - 1)) edge(corner + stride, corner);
+  }
+  const loops = [];
+  while (edges.size) {
+    const start = edges.keys().next().value;
+    const loop = [];
+    let current = start;
+    do {
+      loop.push([current % stride - .5, Math.floor(current / stride) - .5]);
+      const next = edges.get(current);
+      if (!next?.length) break;
+      const previous = current;
+      current = next.pop();
+      if (!next.length) edges.delete(previous);
+    } while (current !== start);
+    if (current === start && loop.length > 4) loops.push(loop);
+  }
+  const area = loop => Math.abs(loop.reduce((sum, [x, y], i) => {
+    const [nx, ny] = loop[(i + 1) % loop.length];
+    return sum + x * ny - y * nx;
+  }, 0)) / 2;
+  loops.sort((a, b) => area(b) - area(a));
+  const best = loops[0];
+  if (!best || (loops[1] && area(loops[1]) > area(best) * .015)) return null;
+  const half = Math.floor(best.length / 2);
+  const tolerance = Math.max(1.1, width * .0018);
+  const outline = [...simplifyPath(best.slice(0, half + 1), tolerance).slice(0, -1),
+    ...simplifyPath([...best.slice(half), best[0]], tolerance).slice(0, -1)];
+  return outline.map(([x, y]) => [x / (width - 1), 1 - y / (height - 1)]);
+}
+
+function frameOutline(left, right, contours, frames, width, height) {
+  if (contours.some(contour => !contour.ring)) return null;
+  const mask = new Uint8Array(width * height);
+  for (const { ring } of contours) fillPolygon(mask, width, height, ring);
+  const overlap = Math.round(Math.min(left.width, right.width) * .20);
+  const top = Math.max(1, Math.min(left.top, right.top) - overlap);
+  const bottom = Math.min(height - 2, Math.max(left.bottom, right.bottom));
+  for (let y = top; y <= bottom; y++) for (let x = left.right - overlap; x <= right.left + overlap; x++) {
+    const index = y * width + x;
+    if (frames[index] === left.frame) mask[index] = 1;
+  }
+  const joined = components(closeSmallGaps(mask, width, height), width, height, 1);
+  const [leftId, rightId] = [left, right].map(({ center: [x, y] }) => joined.labels[Math.round(y) * width + Math.round(x)]);
+  if (!leftId || leftId !== rightId) return null;
+  return outsideBoundary(index => joined.labels[index] === leftId, width, height);
 }
 
 export function lensContourFromMask(alpha, width, height) {
@@ -118,7 +229,10 @@ export function lensContourFromMask(alpha, width, height) {
   }
   if (pairs.length !== 1) throw new Error(pairs.length > 1 ? '检测到多组相似开口，请只保留同一副眼镜，或手动描绘轮廓' : retryMessage);
   const [left, right] = pairs[0];
-  return { points: radialContour(right, holes.labels, width, height), lensBounds: [right.left / width, right.top / height, right.width / width, right.height / height],
+  const contours = [left, right].map(hole => radialContour(hole, holes.labels, width, height, frames.labels));
+  const lensContours = contours.map(contour => contour.points);
+  return { points: lensContours[1], lensContours, outerContour: frameOutline(left, right, contours, frames.labels, width, height),
+    lensBounds: [right.left / width, right.top / height, right.width / width, right.height / height],
     pairedBounds: [left.left / width, Math.min(left.top, right.top) / height, (right.right - left.left + 1) / width, (Math.max(left.bottom, right.bottom) - Math.min(left.top, right.top) + 1) / height],
     method: 'paired-lens-openings-v2', imageWidth: width, imageHeight: height, approximate: true };
 }

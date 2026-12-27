@@ -10,6 +10,25 @@ import {asBlob} from './photo.js';
 
 const directions = {front:[0,0,1],angle:[.78,.34,1],side:[1,.04,.06],detail:[.82,.26,1],top:[.1,1,.01]};
 const defaultAngle = 'angle';
+const referenceViews = {
+  front: [[0,0,1],[0,1,0]],
+  side: [[1,0,0],[0,1,0]],
+  left: [[-1,0,0],[0,1,0]],
+  top: [[0,1,0],[0,0,1]],
+};
+
+function referenceCamera(view, state) {
+  const [axis, up] = referenceViews[view] || referenceViews.front;
+  const extent = new T.Box3().setFromObject(state.root,true).getSize(new T.Vector3()).toArray();
+  const height = view==='top' ? extent[2] : extent[1];
+  const width = ['side','left'].includes(view) ? extent[2] : extent[0];
+  const half = Math.max(height,width/1.5)*.575;
+  const camera = new T.OrthographicCamera(-half*1.5,half*1.5,half,-half,.0001,state.scale*6);
+  camera.up.set(...up);
+  camera.position.copy(state.target).addScaledVector(new T.Vector3(...axis),state.scale*2);
+  camera.lookAt(state.target);
+  return camera;
+}
 
 function disposeObject(object) {
   for (const retired of object?.userData.retiredParts || []) disposeObject(retired);
@@ -260,7 +279,7 @@ const ModelViewer = forwardRef(function ModelViewer({
   },[view,resetSignal]);
 
   useImperativeHandle(ref,() => ({
-    async capture(nextView = latest.current.view, transparent = false) {
+    async capture(nextView = latest.current.view, transparent = false, orthographic = false) {
       const state = sceneRef.current;
       if (!state?.root) throw new Error('请等待模型加载完成。');
       const {camera,renderer,scene} = state;
@@ -275,9 +294,9 @@ const ModelViewer = forwardRef(function ModelViewer({
         camera.aspect = 1.5;
         camera.updateProjectionMatrix();
         scene.background = transparent ? null : new T.Color(latest.current.background === 'transparent' ? '#ffffff' : latest.current.background);
-        redirectCamera(nextView,state);
-        renderer.render(scene,camera);
-        return await asBlob(renderer.domElement);
+        if (!orthographic) redirectCamera(nextView,state);
+        renderer.render(scene,orthographic ? referenceCamera(nextView,state) : camera);
+        return asBlob(renderer.domElement);
       } finally {
         renderer.setPixelRatio(ratio);
         renderer.setSize(size.x,size.y);

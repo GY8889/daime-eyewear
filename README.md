@@ -45,6 +45,8 @@ npm start
 
 上传清晰正面照片后会尝试生成独立眼镜轮廓的 3D 预览，比例待确认。尺寸确认后可重新生成、导出 GLB、保存透明试戴图。网格同拍资料收录在 DW5877，校准记录可人工确认带入标称尺寸。二维码中的 XINADU-2 使用 Realibox 原始分享查看器，原始 GLB 待来源方提供。
 
+照片建模分别保留左右镜片开口。可在「建模」描绘外沿和中梁，按侧照与俯照补左右镜腿走向，并录入实测的镜架厚度、前框弧深和镜腿高度。生成后可用「对照实拍与模型」检查正面、侧面与俯视。DW5877 的「正面 · 同拍网格」可载入该款的描点参考。多视图模型用于外观复核和展示，镜圈截面、鼻托、铰链结构及误差以同款实物测点或工程模型确认。
+
 渲染与发布均可保存到所属门店的同一 SKU 草稿，制作更新保留门店价格、库存和既有发布版本。确认发布后顾客端读取该版本的模型、图片和试戴图。
 
 开发说明见 [本轮开发提示词](docs/本轮开发提示词.md)，逐项验证见 [本轮功能验收](docs/本轮功能验收.md)。
@@ -58,4 +60,5 @@ node tests/subject-photo.mjs
 node tests/grid-calibration.mjs
 node tests/run-browser.mjs fit-browser.mjs customer-browser.mjs store-browser.mjs studio-browser.mjs resource-layer-browser.mjs
 node tests/editor-controls-browser.mjs
+node tests/run-browser.mjs real-photo-model-browser.mjs
 ```

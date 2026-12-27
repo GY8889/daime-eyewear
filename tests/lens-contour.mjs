@@ -18,7 +18,12 @@ const marked = sample();
 // A logo or a thin rear temple inside each lens must not count as its enclosing frame.
 for (let y=86;y<92;y++) for(let x=100;x<120;x++) marked[y*width+x]=255;
 for (let y=86;y<92;y++) for(let x=245;x<265;x++) marked[y*width+x]=255;
-assert.equal(lensContourFromMask(marked,width,height).points.length,40);
+const independent = lensContourFromMask(marked,width,height);
+assert.equal(independent.points.length,40);
+assert.equal(independent.lensContours.length,2);
+assert.ok(independent.lensContours[0].every(([x])=>x<.5));
+assert.ok(independent.lensContours[1].every(([x])=>x>.5));
+assert.ok(independent.outerContour?.length >= 6);
 const result = lensContourFromMask(sample(), width, height);
 assert.equal(result.points.length, 40);
 assert(result.points.every(([x, y]) => x > .5 && x < 1 && y > 0 && y < 1));

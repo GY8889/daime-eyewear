@@ -8,7 +8,10 @@ import {syncWorkbenchProject} from './sku-sync.js';
 import './sku-sync.css';
 import {detectLensContour} from './lens-contour.js';
 import {subjectFor} from './subject-photo.js';
-import {createPhotoModel,matchesPhotoModelSource,normalizePhotoContour,photoModelDefaults,photoModelSources} from './photo-model.js';
+import {createPhotoModel,matchesPhotoModelSource,normalizePhotoContour,photoModelDefaults,photoModelSources,suggestPhotoModelDimensions} from './photo-model.js';
+import PhotoProfileEditor from './PhotoProfileEditor.jsx';
+import PhotoModelCompare from './PhotoModelCompare.jsx';
+import {dw5877ProfileEvidence} from './dw5877-profile.js';
 
 const standardRenderViews=['front','angle','side','detail'];
 const portraitOptions=[['front','模特 · 正面','/portraits/front.jpg'],['angle','模特 · 斜视','/portraits/angle.jpg']];
@@ -120,15 +123,19 @@ export function PhotoPanel({project,image,update,toast,setAlign,setMode,showComp
 
 export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMode,setTraceMode,tracePoints,setTracePoints,selectAsset,viewer,ready,activeAssetId}) {
   const sources = photoModelSources(project);
-  const preferredSource = () => sources.find(item=>item.id===activeAssetId) || sources.find(item=>matchesPhotoModelSource(project.photoModelDraft,item)) || sources.find(item=>item.view==='front') || sources[0];
+  const preferredSource = () => sources.find(item=>item.id===activeAssetId && item.view==='front') || sources.find(item=>matchesPhotoModelSource(project.photoModelDraft,item)) || sources.find(item=>item.view==='front') || sources[0];
   const [sourceId,setSourceId] = useState(()=>preferredSource()?.id || '');
   const photo = sources.find(item=>item.id===sourceId) || preferredSource();
   const savedDraft = matchesPhotoModelSource(project.photoModelDraft,photo) ? project.photoModelDraft : null;
+  const detection = savedDraft?.detection;
+  const photoEvidence = project.photoGeometryEvidence || {};
+  const sampleEvidence = dw5877ProfileEvidence(project,photo);
   const [params,setParams] = useState(()=>photoModelDefaults(project,photo));
   const [contourMode,setContourMode] = useState(savedDraft?.contourMode || 'standard');
   const [contourPoints,setContourPoints] = useState(savedDraft?.contourPoints || []);
   const [buildError,setBuildError] = useState('');
   const [detecting,setDetecting] = useState(false);
+  const [compareModel,setCompareModel] = useState(false);
   const detectionRevision = useRef(0);
   useEffect(()=>()=>{detectionRevision.current++;},[]);
   const [partChoice,setPartChoice] = useState(project.replacement?.id || '');
@@ -147,7 +154,7 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
   const canSwap=!!(project.parameters || project.modelMap?.meshNodes?.tipPositiveX?.length);
   useEffect(()=>{setSourceId(preferredSource()?.id || '');setPartChoice(project.replacement?.id || '');},[project.id]);
   useEffect(()=>{
-    if (sources.some(item=>item.id===activeAssetId)) setSourceId(activeAssetId);
+    if (sources.some(item=>item.id===activeAssetId && item.view==='front')) setSourceId(activeAssetId);
   },[activeAssetId]);
   useEffect(()=>{
     const stored = matchesPhotoModelSource(project.photoModelDraft,photo) ? project.photoModelDraft : null;
@@ -162,9 +169,9 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
     setTraceMode(false);
   },[project.id,photo?.id,photo?.url]);
 
-  function persistDraft(nextParams=params,nextMode=contourMode,nextPoints=contourPoints) {
+  function persistDraft(nextParams=params,nextMode=contourMode,nextPoints=contourPoints,nextDetection=detection) {
     if (!photo) return;
-    update({photoModelDraft:{sourceId:photo.id,sourceUrl:photo.url,parameters:nextParams,contourMode:nextMode,contourPoints:nextPoints}});
+    update({photoModelDraft:{sourceId:photo.id,sourceUrl:photo.url,parameters:nextParams,contourMode:nextMode,contourPoints:nextPoints,detection:nextDetection}});
   }
   function editParameter(key,value) {
     const next = {...params,[key]:value};
@@ -219,10 +226,14 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
     setDetecting(true);
     setBuildError('');
     try {
-      const detected=await detectLensContour(subjectFor(project,photo)?.url || photo.url);
+      const detected=await detectLensContour(photo.url).catch(error=>{
+        const processed = subjectFor(project,photo)?.url;
+        if (!processed) throw error;
+        return detectLensContour(processed);
+      });
       if(revision!==detectionRevision.current) return;
       const contour=normalizePhotoContour(detected.points);
-      const next={...params,contour};
+      const next={...(savedDraft ? params : suggestPhotoModelDimensions(project,params,detected)),contour};
       setParams(next);
       setContourMode('subject');
       setContourPoints(detected.points);
@@ -231,27 +242,29 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
       setMode('photo');
       setTraceMode(true);
       setEvidence(false);
-      persistDraft(next,'subject',detected.points);
-      toast('已识别镜片开口，请复核画布轮廓和尺寸后生成');
+      persistDraft(next,'subject',detected.points,detected);
+      toast(detected.outerContour ? '已识别双侧开口与镜框外沿，请复核比例和轮廓' : '已识别双侧开口，可补描镜框外沿后生成');
     } catch(error) {if(revision===detectionRevision.current)reportBuildError(error);}
     finally {if(revision===detectionRevision.current)setDetecting(false);}
   }
   function generate() {
     try {
       if(!evidence) throw new Error('请核对当前八项尺寸，再勾选确认用于近似生成');
-      const points = traceMode ? tracePoints : contourPoints;
-      const method = traceMode && contourMode!=='subject' ? 'traced' : contourMode;
-      const model = createPhotoModel(project,photo,params,method,points);
+      const right = photoEvidence.rightLens;
+      const points = traceMode ? tracePoints : right?.assetId===photo?.id && right?.sourceUrl===photo?.url ? right.points : contourPoints;
+      const mode = traceMode && contourMode!=='subject' ? 'traced' : contourMode;
+      const model = createPhotoModel(project,photo,params,mode,points,{detected:detection,evidence:photoEvidence});
+      const method = model.modelProvenance.contourMethod === 'standard-approximation' ? 'standard' : model.modelProvenance.contourMethod;
       setTraceMode(false);
       setBuildError('');
       setContourMode(method);
       setContourPoints(points.map(point=>[...point]));
       setParams(model.parameters);
       update({modelKind:'photo',model:null,...model,unit:'mm',modelMap:null,modelPreview:null,measured:{},pointNotes:{},replacement:null,replacementUndo:null,renders:{},renderSnapshots:{},
-        photoModelDraft:{sourceId:photo.id,sourceUrl:photo.url,parameters:model.parameters,contourMode:method,contourPoints:points},
+        photoModelDraft:{sourceId:photo.id,sourceUrl:photo.url,parameters:model.parameters,contourMode:method,contourPoints:points,detection},
       });
       setMode('3d');setThreeView('angle');
-      toast('已生成可旋转的近似模型，可查看、换件和导出 GLB');
+      toast('已生成眼镜模型，请切换正面、侧面和俯视与实物对照');
     } catch (error) {reportBuildError(error);}
   }
   function install(part) {
@@ -278,16 +291,19 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
     finally{setUploadingPart(false);}
   }
   const selected = partsLibrary.find(p=>p.id===partChoice);
+  const modelPhoto = sources.find(item=>matchesPhotoModelSource(project.modelProvenance,item));
   return <>
     <div className="section-title">模型来源</div>
     {project.assets.filter(a=>a.kind==='model' && !a.part).map(a=><button key={a.id} className="button light full in-panel" onClick={()=>selectAsset(a)}><Box size={15}/>{a.name}</button>)}
     {ready && <p className="panel-note">场景范围 {ready.size.map(n=>n.toFixed(2)).join(' × ')} {project.modelMap || project.modelKind==='photo' ? 'mm / 已映射':'场景单位'}</p>}
+    {modelPhoto && <button type="button" className="button light full" disabled={!ready} onClick={()=>setCompareModel(true)}>对照实拍与模型</button>}
+    {compareModel && modelPhoto && <PhotoModelCompare photo={modelPhoto} project={project} viewer={viewer} close={()=>setCompareModel(false)}/>}
     <details className="workspace-details" open={!project.model}><summary>照片轮廓生成</summary>
       <label>建模正面照片<select value={photo?.id || ''} onChange={event=>{const item=sources.find(source=>source.id===event.target.value);setSourceId(event.target.value);if(item)selectAsset(item);}}>
         {!sources.length && <option value="">请先上传照片</option>}
         {sources.map(item=><option key={item.id} value={item.id}>{viewLabels[item.view] || '照片'} · {item.name}</option>)}
       </select></label>
-      <p className="muted">选择当前款式的正视照片。已归类正面、侧面和斜视 {reference.filter(Boolean).length}/3。尺寸沿用校验中的标称值，其余输入请核对。缺少视角的厚度、弯折和细节采用近似。</p>
+      <p className="muted">正面决定双侧开口和镜框外形。展开的镜腿可用侧照标出下弯，用俯照标出内收。优先使用同款正拍和卡尺或图纸尺寸。</p>
       <button className="button light full" onClick={importDimensions}>带入校验标称尺寸</button>
       <label>镜片轮廓<select value={contourMode} onChange={event=>{setContourMode(event.target.value);setBuildError('');persistDraft(params,event.target.value);}}>
         <option value="standard">标准近似轮廓</option><option value="traced">当前照片描点轮廓</option><option value="subject">自动识别轮廓 · 待复核</option>
@@ -295,14 +311,44 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
       <p className="panel-note">{contourMode==='standard'?'按下方尺寸生成标准近似镜架。描绘当前照片的镜片开口，可进一步贴近这款眼镜。':contourPoints.length?'已绑定当前照片的 '+contourPoints.length+' 个轮廓点。':'请描绘同一侧镜片开口，依次点选至少 6 点，再点击使用。'}</p>
       {contourPoints.length>0 && <button className="button light full" onClick={()=>{selectAsset(photo);setMode('photo');setTracePoints(contourPoints.map(point=>[...point]));setTraceMode(true);}}>复核与拖动照片轮廓</button>}
       <button className="button light full" disabled={!photo || detecting} onClick={detectContour}><ScanLine size={15}/>{detecting?'正在识别镜片轮廓…':'自动识别镜片轮廓'}</button>
+      {detection?.lensContours?.length === 2 && <p className="panel-note">双侧镜片已分别识别。{detection.outerContour ? '检测到外沿候选，可对照照片复核。' : '外沿待补描。'}</p>}
       <div className="small-action-row"><button className="button light" disabled={!photo} onClick={outline}><ScanLine size={15}/>{traceMode?'使用描点轮廓':'描绘镜片轮廓'}</button><button className="icon-button border" title="撤销轮廓标点" aria-label="撤销轮廓标点" disabled={!tracePoints.length} onClick={()=>setTracePoints(points=>points.slice(0,-1))}><Undo2 size={15}/></button><button className="icon-button border" title="清除轮廓标点" aria-label="清除轮廓标点" onClick={()=>{setTracePoints([]);setContourPoints([]);persistDraft(params,contourMode,[]);}}><RotateCcw size={15}/></button></div>
+      {sampleEvidence && <button type="button" className="button light full" onClick={()=>{
+        const profiles = {...sampleEvidence.profiles};
+        for (const side of ['Left','Right']) profiles[side] = {...profiles[side],...photoEvidence.profiles?.[side]};
+        update({photoGeometryEvidence:{...sampleEvidence,...photoEvidence,profiles},
+          appearance:{frame:'#252525',temple:'#7d6846',tip:'#373532',lens:'#dedbd1',opacity:.10,frameOpacity:.93,templeMetal:true,...appearance},
+          renders:{},renderSnapshots:{}});
+        setEvidence(false);
+        toast('已载入 DW5877 外沿、右镜腿侧照及两侧俯照参考，请识别双侧开口并复核');
+      }}>载入 DW5877 描点参考</button>}
+      <PhotoProfileEditor project={project} front={photo} evidence={photoEvidence} onChange={next=>{
+        update({photoGeometryEvidence:next,...(project.modelProvenance ? {
+          modelProvenance:{...project.modelProvenance,dimensionStatus:'pending',sourceChanged:true},
+          measured:{},pointNotes:{},renders:{},renderSnapshots:{},
+        } : {})});
+        setEvidence(false);
+        setBuildError('');
+      }}/>
+      {detection && <button type="button" className="button light full" onClick={()=>{
+        const next = suggestPhotoModelDimensions(project,params,detection);
+        setParams(next);
+        persistDraft(next);
+        setEvidence(false);
+      }}>按照片更新相对比例</button>}
       <div className="form-grid">
         {[['lensWidth','盒宽 A'],['lensHeight','盒高 B'],['bridge','镜片间距'],['temple','侧视镜腿'],['outer','总外宽'],['rim','圈口宽度'],['depth','镜框厚度'],['bend','镜腿弯曲']].map(([k, label])=><label key={k}>{label}（mm）<input type="number" min=".1" max="500" step=".1" value={params[k]} onChange={e=>editParameter(k,e.target.value)}/></label>)}
+        {detection?.lensContours?.length === 2 && <label>前框弧深（mm）<input type="number" min="0" max="25" step=".1" value={params.wrap ?? 0} onChange={e=>editParameter('wrap',e.target.value)} title="俯视下，中梁到两侧铰链基准线的深度差，按同平面实测录入"/></label>}
       </div>
       <label className="checkbox"><input type="checkbox" checked={evidence} onChange={e=>setEvidence(e.target.checked)}/>确认当前输入尺寸用于近似生成</label>
       {buildError && <p className="panel-note" role="alert">{buildError}</p>}
       <button className="button button-primary full" disabled={!photo || detecting} onClick={generate}><Box size={16}/>生成可旋转模型</button>
       {project.modelProvenance && <p className="panel-note">{matchesPhotoModelSource(project.modelProvenance,photo)?'模型来源 '+project.modelProvenance.sourceName+' · '+(project.modelProvenance.contourMethod==='standard-approximation'?'标准近似轮廓':project.modelProvenance.contourMethod==='subject'?'照片识别轮廓':'照片描点轮廓'):'已选择其他照片，请核对轮廓和尺寸后重新生成。'}</p>}
+      {project.modelProvenance?.frontEvidence && <p className="panel-note">
+        当前模型 · {({'reviewed-outline':'描点外沿','detected-outline':'识别外沿','paired-openings':'双开口，外沿估算','single-opening-or-template':'基础预览'})[project.modelProvenance.frontEvidence]}。
+        镜腿已用 {Object.values(project.modelProvenance.profileSources || {}).reduce((sum, item)=>sum+Object.keys(item).length,0)} 条视角路径。未测厚度和局部结构需实物尺寸或同款工程模型复核。
+      </p>}
+      {project.modelProvenance?.sourceChanged && <p className="panel-note" role="status">参考已改动，当前模型需重新生成。</p>}
     </details>
     <details className="workspace-details"><summary>节点与配件</summary>
       <p className="muted">{project.parameters?'已分件，单位毫米。':'导入网格沿用来源节点。可分配材质组，网格内一体零件需先拆分。'}</p>
@@ -331,6 +377,11 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
         {[['frame','镜框','#18231b'],['temple','镜腿','#18231b'],['lens','镜片','#a1b3a2']].map(([k,label,color])=><label key={k}>{label}<input type="color" value={appearance[k]||color} onChange={e=>update({appearance:{...appearance,[k]:e.target.value},renders:{},renderSnapshots:{}})}/></label>)}
       </div>
       <Slider label="镜片不透明度" min="0" max="1" step=".01" value={appearance.opacity ?? 1} onChange={v=>update({appearance:{...appearance,opacity:v},renders:{},renderSnapshots:{}})}/>
+      {project.parameters?.frontGeometry && <>
+        <label>脚套<input type="color" value={appearance.tip || appearance.temple || '#252725'} onChange={event=>update({appearance:{...appearance,tip:event.target.value},renders:{},renderSnapshots:{}})}/></label>
+        <Slider label="镜框不透明度" min=".1" max="1" step=".01" value={appearance.frameOpacity ?? 1} onChange={v=>update({appearance:{...appearance,frameOpacity:v},renders:{},renderSnapshots:{}})}/>
+        <label className="checkbox"><input type="checkbox" checked={appearance.templeMetal ?? !!appearance.metal} onChange={e=>update({appearance:{...appearance,templeMetal:e.target.checked},renders:{},renderSnapshots:{}})}/>金属镜腿材质</label>
+      </>}
       <label className="checkbox"><input type="checkbox" checked={!!appearance.metal} onChange={e=>update({appearance:{...appearance,metal:e.target.checked},renders:{},renderSnapshots:{}})}/>金属镜架材质</label>
       <button className="button light" onClick={()=>update({appearance:null,renders:{},renderSnapshots:{}})}><RotateCcw size={14}/>还原原始材质</button>
     </details>

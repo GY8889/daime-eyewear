@@ -26,6 +26,171 @@ function segment(p1,p2,r,depth,mat,name) {
 }
 const vec = (x,y,z) => new T.Vector3(x,y,z);
 
+function drawingPath(path, points, clockwise) {
+  const vertices = points.map(([x,y]) => new T.Vector2(x,y));
+  if (T.ShapeUtils.isClockWise(vertices) !== clockwise) vertices.reverse();
+  vertices.forEach(({x,y}, index) => index ? path.lineTo(x,y) : path.moveTo(x,y));
+  path.closePath();
+  return path;
+}
+
+function flatExtrusion(shape, depth, finish, name) {
+  const mesh = new T.Mesh(new T.ExtrudeGeometry(shape, { depth, bevelEnabled:false }),finish);
+  mesh.position.z = -depth/2;
+  mesh.name = name;
+  return mesh;
+}
+
+function outlineBounds(points) {
+  return new T.Box2().setFromPoints(points.map(([x,y]) => new T.Vector2(x,y)));
+}
+
+function estimatedRim(points, width) {
+  const center = outlineBounds(points).getCenter(new T.Vector2());
+  return points.map(([x,y]) => {
+    const delta = new T.Vector2(x-center.x,y-center.y).setLength(width);
+    return [x+delta.x,y+delta.y];
+  });
+}
+
+function edgeAtHeight(points, height, direction) {
+  const crossings = [];
+  for (let i=0;i<points.length;i++) {
+    const [x1,y1] = points[i];
+    const [x2,y2] = points[(i+1)%points.length];
+    if ((y1>height) !== (y2>height)) crossings.push(x1+(height-y1)*(x2-x1)/(y2-y1));
+  }
+  if (crossings.length) return [direction*Math.max(...crossings.map(x=>direction*x)),height];
+  return points.reduce((outer,point)=>direction*point[0]>direction*outer[0]?point:outer);
+}
+
+function frameHinge(outline, lens, height, direction, depth) {
+  const box = outlineBounds(lens);
+  const y = Number.isFinite(height) ? height : T.MathUtils.lerp(box.min.y,box.max.y,.71);
+  const [x,mountY] = edgeAtHeight(outline,y,direction);
+  return vec(x-direction*.75,mountY,-depth/2);
+}
+
+function profileValue(points, t) {
+  const after = points.findIndex(([position])=>position>=t);
+  if (after<0) return points.at(-1)[1];
+  if (after===0) return points[0][1];
+  const [start,first] = points[after-1];
+  const [end,second] = points[after];
+  return T.MathUtils.lerp(first,second,(t-start)/(end-start));
+}
+
+function sweptTemple(path, from, to, steps, radii, finish, name) {
+  const positions = [];
+  const indices = [];
+  const sides = 12;
+  const up = vec(0,1,0);
+  for (let i=0;i<=steps;i++) {
+    const fraction = i/steps;
+    const t = T.MathUtils.lerp(from,to,fraction);
+    const center = path(t);
+    const tangent = path(Math.min(1,t+.001)).sub(path(Math.max(0,t-.001))).normalize();
+    const across = new T.Vector3().crossVectors(tangent,up).normalize();
+    const vertical = new T.Vector3().crossVectors(across,tangent).normalize();
+    const [width,height] = radii(fraction);
+    for (let j=0;j<sides;j++) {
+      const angle = j*Math.PI*2/sides;
+      positions.push(...center.clone()
+        .addScaledVector(across,Math.cos(angle)*width)
+        .addScaledVector(vertical,Math.sin(angle)*height).toArray());
+      if (i===steps) continue;
+      const a = i*sides+j;
+      const b = a+sides;
+      const d = i*sides+(j+1)%sides;
+      indices.push(a,b,d,d,b,d+sides);
+    }
+  }
+  const last = steps*sides;
+  for (let j=1;j<sides-1;j++) indices.push(0,j,j+1,last,last+j+1,last+j);
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new T.Mesh(geometry,finish);
+  mesh.name = name;
+  return mesh;
+}
+
+function addProfiledTemple(group, label, sign, anchor, parameters, profile, finish, tipFinish, replacement) {
+  const join = Number.isFinite(profile?.tipStart) ? T.MathUtils.clamp(profile.tipStart,.5,.95) : .82;
+  const side = profile?.side?.length>1 ? profile.side
+    : [[0,0],[.56,-.5],[.82,-parameters.bend*.26],[1,-parameters.bend]];
+  const top = profile?.top?.length>1 ? profile.top
+    : [[0,0],[.27,-1],[.65,Math.abs(anchor.x)*.04],[1,Math.abs(anchor.x)*.21]];
+  const hingeX = top[0][1], hingeY = side[0][1];
+  const extra = replacement?.offset || 0;
+  const path = t => vec(
+    anchor.x - sign*(profileValue(top,t)-hingeX),
+    anchor.y + profileValue(side,t)-hingeY,
+    anchor.z-parameters.temple*t-extra*Math.max(0,(t-join)/(1-join)),
+  );
+  const height = Number.isFinite(profile?.height) && profile.height>0 ? profile.height/2 : 1.65;
+  const tipWidth = (replacement?.width || 3.1)/2;
+  const arm = sweptTemple(path,0,join,44,t=>[T.MathUtils.lerp(1.2,1.08,t),height],finish,'Temple_'+label);
+  arm.userData.hingeZ = anchor.z;
+  const tip = sweptTemple(path,join,1,22,t=>[
+    T.MathUtils.lerp(1.08,tipWidth,Math.min(t*4,1))*T.MathUtils.lerp(1,.67,t),
+    height*T.MathUtils.lerp(1,.74,t),
+  ],tipFinish,'Tip_'+label);
+  group.add(arm,tip);
+}
+
+function buildPhotoFront(group, parameters, frontPaint, armsPaint, tipPaint, lensFinish, replacement) {
+  const { frontGeometry, depth, rim, wrap = 0 } = parameters;
+  const { outline, lenses, hingeHeight } = frontGeometry;
+  const hasOutline = outline?.length>=3;
+  const rims = hasOutline ? [outline,outline] : lenses.map(lens=>estimatedRim(lens,rim));
+  const halfWidth = outlineBounds(rims.flat()).getSize(new T.Vector2()).x / 2;
+  const recess = x => wrap * Math.min(1, (x / halfWidth) ** 2);
+  const frame = drawingPath(new T.Shape(),rims[0],true);
+  frame.holes.push(drawingPath(new T.Path(),lenses[0],false));
+  if (hasOutline) {
+    frame.holes.push(drawingPath(new T.Path(),lenses[1],false));
+    group.add(flatExtrusion(frame,depth,frontPaint,'Frame_Silhouette'));
+  } else {
+    const right = drawingPath(new T.Shape(),rims[1],true);
+    right.holes.push(drawingPath(new T.Path(),lenses[1],false));
+    group.add(flatExtrusion(frame,depth,frontPaint,'Frame_Left'));
+    group.add(flatExtrusion(right,depth,frontPaint,'Frame_Right'));
+    const ends = lenses.map((lens,index)=>{
+      const {min,max} = outlineBounds(lens);
+      const sign = index===0 ? -1 : 1;
+      const [x,y] = edgeAtHeight(lens,T.MathUtils.lerp(min.y,max.y,.68),-sign);
+      return vec(x-sign*rim*.48,y,0);
+    });
+    const mid = ends[0].clone().lerp(ends[1],.5);
+    mid.y+=1;
+    const bridge = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3([ends[0],mid,ends[1]]),
+      14,Math.min(1.5,rim*.45),10,false),frontPaint);
+    bridge.name = 'Bridge_Estimated';
+    group.add(bridge);
+  }
+  for (let i=0;i<lenses.length;i++) {
+    const label = i===0?'Left':'Right';
+    const lens = flatExtrusion(drawingPath(new T.Shape(),lenses[i],true),.5,lensFinish,'Lens_'+label);
+    group.add(lens);
+  }
+  if (wrap > 0) {
+    // Bend the front projection and lens meshes together so openings remain matched.
+    for (const {geometry} of group.children) {
+      const positions = geometry.attributes.position;
+      for (let i=0;i<positions.count;i++) positions.setZ(i,positions.getZ(i)-recess(positions.getX(i)));
+      geometry.computeVertexNormals();
+    }
+  }
+  for (let i=0;i<lenses.length;i++) {
+    const label = i===0?'Left':'Right', sign = i===0?-1:1;
+    const anchor = frameHinge(rims[i],lenses[i],hingeHeight?.[i],sign,depth);
+    anchor.z -= recess(anchor.x);
+    addProfiledTemple(group,label,sign,anchor,parameters,parameters.templeProfiles?.[label],armsPaint,tipPaint,replacement);
+  }
+}
+
 export const partOptions = [
   {id:'short-tip',name:'短脚套（标准）',part:'tip',mount:'temple-end',width:4,offset:0},
   {id:'long-tip',name:'加长脚套（+8 mm）',part:'tip',mount:'temple-end',width:4,offset:8},
@@ -37,9 +202,20 @@ export function buildGlasses(parameters, look = {}, replacement) {
   group.name = 'Daime_Photo_Model_mm';
   group.userData.unit = 'mm';
   const {lensWidth:a,lensHeight:b,bridge:dbl,outer,temple,rim,depth,bend,contour} = parameters;
-  const paint = material(look.frame || '#1b201b', {metalness:look.metal ? .72 : .13});
-  const armsPaint = material(look.temple || look.frame || '#252725',{metalness:look.metal ? .7 : .08});
+  const frameOpacity = Number.isFinite(look.frameOpacity) ? T.MathUtils.clamp(look.frameOpacity,0,1) : 1;
+  const paint = material(look.frame || '#1b201b', {
+    metalness:look.metal ? .72 : .13,
+    opacity:frameOpacity, transparent:frameOpacity<1, depthWrite:frameOpacity===1,
+  });
+  const armsPaint = material(look.temple || look.frame || '#252725',{
+    metalness:(look.templeMetal ?? look.metal) ? .7 : .08,
+  });
+  const tipPaint = look.tip ? material(look.tip,{metalness:.08}) : armsPaint;
   const lens = material(look.lens || '#bad0b9',{transparent:true,opacity:look.opacity ?? .2, roughness:.15, depthWrite:false, clearcoat:1, side:T.DoubleSide});
+  if (parameters.frontGeometry?.lenses?.length===2) {
+    buildPhotoFront(group,parameters,paint,armsPaint,tipPaint,lens,replacement);
+    return group;
+  }
   const pad = material('#848376',{transparent:true,opacity:.65});
   const hardware = material('#b69a62',{metalness:.7,roughness:.25});
   for (const sign of [-1,1]) {
@@ -63,15 +239,20 @@ export function buildGlasses(parameters, look = {}, replacement) {
     group.add(hinge);
     group.add(segment(vec(sign*(dbl/2+a*.94),b*.16,0),vec(armX,b*.16,0),1.75,1,paint,'Endpiece_'+label));
 
-    const end = temple + (replacement?.offset || 0);
-    const arm = new T.CatmullRomCurve3([vec(armX,b*.16,-2),vec(armX*1.02,b*.16,-temple*.34),vec(armX*.96,b*.12,-temple*.67),vec(armX*.90,b*.11-bend*.35,-temple*.82)]);
-    const templeMesh = new T.Mesh(new T.TubeGeometry(arm,32,1.9,12,false),armsPaint);
-    templeMesh.name = 'Temple_'+label;
-    group.add(templeMesh);
-    const tipCurve = new T.CatmullRomCurve3([arm.getPoint(1),vec(armX*.82,b*.11-bend*.8,-end*.95),vec(armX*.77,b*.11-bend,-end)]);
-    const tip = new T.Mesh(new T.TubeGeometry(tipCurve,24,(replacement?.width || 4)/2,12,false),armsPaint);
-    tip.name = 'Tip_'+label;
-    group.add(tip);
+    const profile = parameters.templeProfiles?.[label];
+    if (profile) {
+      addProfiledTemple(group,label,sign,vec(armX,b*.16,-2),parameters,profile,armsPaint,tipPaint,replacement);
+    } else {
+      const end = temple + (replacement?.offset || 0);
+      const arm = new T.CatmullRomCurve3([vec(armX,b*.16,-2),vec(armX*1.02,b*.16,-temple*.34),vec(armX*.96,b*.12,-temple*.67),vec(armX*.90,b*.11-bend*.35,-temple*.82)]);
+      const templeMesh = new T.Mesh(new T.TubeGeometry(arm,32,1.9,12,false),armsPaint);
+      templeMesh.name = 'Temple_'+label;
+      group.add(templeMesh);
+      const tipCurve = new T.CatmullRomCurve3([arm.getPoint(1),vec(armX*.82,b*.11-bend*.8,-end*.95),vec(armX*.77,b*.11-bend,-end)]);
+      const tip = new T.Mesh(new T.TubeGeometry(tipCurve,24,(replacement?.width || 4)/2,12,false),tipPaint);
+      tip.name = 'Tip_'+label;
+      group.add(tip);
+    }
 
     const nose = new T.Mesh(new T.SphereGeometry(2.7,16,8),pad);
     nose.scale.set(.6,1.35,.66);
@@ -95,6 +276,20 @@ export function generatedMeasurements(params, replacement, model) {
   const frameGroup = model.children.filter(child => /^(?:Frame|Hinge|Endpiece)_/.test(child.name));
   const extent = new T.Box3();
   for (const mesh of frameGroup) extent.expandByObject(mesh,true);
+  const arm = model.getObjectByName('Temple_Left');
+  const tip = model.getObjectByName('Tip_Left');
+  const profileLength = Number.isFinite(arm?.userData.hingeZ) && tip
+    ? arm.userData.hingeZ-new T.Box3().setFromObject(tip,true).min.z
+    : params.temple+(replacement?.offset || 0)-2;
+  const temple = replacement?.kind==='upload' ? null : profileLength;
+  if (params.frontGeometry?.lenses?.length===2) {
+    const getLensBounds = side => new T.Box3().setFromObject(model.getObjectByName('Lens_'+side),true);
+    const left = getLensBounds('Left'), right = getLensBounds('Right');
+    const leftSize = left.getSize(new T.Vector3()), rightSize = right.getSize(new T.Vector3());
+    // Existing SKU fields use one value for both sides, so average the actual opening extents.
+    return { a:(leftSize.x+rightSize.x)/2,b:(leftSize.y+rightSize.y)/2,dbl:right.min.x-left.max.x,
+      width:extent.getSize(new T.Vector3()).x,temple,local:null };
+  }
   const leftLensX = -(params.bridge + params.lensWidth) / 2;
   const xs = params.contour.map(([x]) => x);
   const ys = params.contour.map(([,y]) => y);
@@ -103,7 +298,7 @@ export function generatedMeasurements(params, replacement, model) {
   return {
     a:lensWidth, b:lensHeight, dbl: 2*(Math.abs(leftLensX) - (Math.max(...xs) -.5)*params.lensWidth),
     width: extent.getSize(new T.Vector3()).x,
-    temple:replacement?.kind==='upload' ? null : params.temple + (replacement?.offset || 0) - 2,
+    temple,
     local:4.2,
   };
 }

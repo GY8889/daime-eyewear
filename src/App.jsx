@@ -8,7 +8,7 @@ import {asBlob,enhance} from './photo.js';
 import SubjectEditor from './SubjectEditor.jsx';
 import {extractSubject,subjectFor} from './subject-photo.js';
 import {detectLensContour} from './lens-contour.js';
-import {previewPhotoModel} from './photo-model.js';
+import {photoModelUsesAsset,previewPhotoModel} from './photo-model.js';
 import ProjectPicker from './ProjectPicker.jsx';
 
 const ModelViewer = lazy(() => import('./ModelViewer.jsx'));
@@ -28,6 +28,13 @@ const tabs = ['全部','照片','图纸','3D'];
 const getKind = a => ['model','external-model'].includes(a.kind) ? '3D' : ['cad','grid'].includes(a.view) || ['pdf','archive'].includes(a.kind) ? '图纸' : '照片';
 const inputAccept = '.jpg,.jpeg,.png,.webp,.pdf,.glb,.gltf,.bin,.dwg,.cdr,.step,.stp,.fbx';
 const fitText = { '素材': '素材编辑', '修图': '修图与对齐', '建模': '建模与补件', '校验': '尺寸与测点', '渲染': '渲染出图', '发布': '确认与发布' };
+function stalePhotoModel(project, assetId) {
+  if (!photoModelUsesAsset(project.modelProvenance,assetId)) return {};
+  const verification = {measured:{},pointNotes:{},renders:{},renderSnapshots:{}};
+  return project.modelProvenance.sourceId===assetId
+    ? {...verification,parameters:null,model:null,modelProvenance:null,photoModelDraft:null}
+    : {...verification,modelProvenance:{...project.modelProvenance,dimensionStatus:'pending',sourceChanged:true}};
+}
 
 function Help({close}) {
   return <div className="modal-backdrop" onClick={close}><section className="dialog" role="dialog" aria-modal="true" aria-label="工作台帮助" onClick={e=>e.stopPropagation()}>
@@ -412,7 +419,9 @@ export default function App() {
           const file = type.ext === 'gltf' ? await (await import('./geometry.js')).bundleGltf(raw,batch) : raw;
           const upload = await uploadFile(file);
           const old = replacementId && project.assets.find(a=>a.id===replacementId);
-          const inferred = /正面|front/i.test(file.name) ? 'front' : /侧面|side|左侧|右侧/i.test(file.name) ? 'side' : /45|斜视|angle/i.test(file.name) ? 'angle' : /cad|图纸/i.test(file.name) ? 'cad' : 'detail';
+          const inferred = /cad|图纸/i.test(file.name) ? 'cad' : /俯视|overhead|(?:^|[-_ ])top/i.test(file.name) ? 'top'
+            : /左侧|left[-_ ]?side/i.test(file.name) ? 'left' : /右侧|right[-_ ]?side/i.test(file.name) ? 'right'
+            : /正面|front/i.test(file.name) ? 'front' : /侧面|side/i.test(file.name) ? 'side' : /45|斜视|angle/i.test(file.name) ? 'angle' : 'detail';
           const view = type.kind==='model' ? 'model' : type.kind==='archive' ? 'source' : type.kind==='pdf' ? 'cad' : inferred;
           const next = {id:makeId(),name:upload.name || file.name,url:upload.url,size:upload.size || file.size,kind:type.kind,view:old?.view || view,part:old?.part || '',color:old?.color || project.color,main:!!old?.main,prior:old?.url || null};
           if(type.ext==='gltf') { next.bundled = true; next.prior = (await uploadFile(raw)).url; }
@@ -428,17 +437,23 @@ export default function App() {
                 methodVersion:extracted.methodVersion,reviewed:false,createdAt:new Date().toISOString()};
             } catch(error) {errors.push(next.name+' 主体需手动修正');}
           }
-          if (!generatedPreview && next.kind==='image' && !['cad','grid'].includes(next.view) && !(project.model || project.parameters)) {
-            try {
-              const detected = await detectLensContour(next.url);
-              const source = { ...next, id: replacementId || next.id };
-              generatedPreview = previewPhotoModel({ ...project, assets: [...project.assets.filter(a=>a.id!==source.id), source] }, source, detected);
-            } catch { /* The source photo remains available for manual contour editing. */ }
-          }
         } catch (error) { errors.push(raw.name+' '+error.message); }
         if (replacementId) break;
       }
       if (added.length) {
+        if (!added.some(item=>item.kind==='model') && (!(project.model || project.parameters) || project.modelProvenance?.sourceId===replacementId)) {
+          const candidates = added.filter(item=>item.kind==='image' && ['front','detail'].includes(item.view) && !item.part)
+            .sort((a,b)=>Number(b.view==='front')-Number(a.view==='front'));
+          for (const candidate of candidates) {
+            try {
+              const source = {...candidate,id:replacementId || candidate.id};
+              const detected = await detectLensContour(source.url);
+              const assets = [...project.assets.filter(item=>item.id!==source.id), source];
+              generatedPreview = previewPhotoModel({...project,assets},source,detected,project.photoGeometryEvidence);
+              break;
+            } catch { /* Retain source photos so the operator can inspect and trace. */ }
+          }
+        }
         const hasMain = project.assets.some(a=>a.main);
         const firstImage = added.find(a=>a.kind==='image');
         if (!hasMain && firstImage) firstImage.main = true;
@@ -449,8 +464,7 @@ export default function App() {
           const subjects={...p.subjects};
           if(replacementId) delete subjects[replacementId];
           Object.assign(subjects,extractedSubjects);
-          const sourceReplaced=replacementId && p.modelProvenance?.sourceId===replacementId;
-          const staleModel=sourceReplaced?{parameters:null,model:null,modelProvenance:null,photoModelDraft:null,measured:{},pointNotes:{},renders:{},renderSnapshots:{}}:{};
+          const staleModel=stalePhotoModel(p,replacementId);
           const model = added.find(a=>a.kind==='model');
           return model ? {assets,subjects,photoEdits:edits,model:model.url,modelKind:'import',parameters:null,modelProvenance:null,measured:{},pointNotes:{},modelMap:null,modelPreview:null,unit:'',renders:{},renderSnapshots:{}} : {assets,subjects,photoEdits:edits,...staleModel,...(generatedPreview?{...generatedPreview,modelKind:'photo',unit:'mm',model:null,modelMap:null,modelPreview:null,measured:{},pointNotes:{}}:{})};
         });
@@ -460,7 +474,7 @@ export default function App() {
         if (generatedPreview) {setStage(3);setMaterialsOpen(false);} 
         setFilter('全部');
       }
-      setToast(generatedPreview ? '已按照片轮廓生成眼镜预览，请在校验与建模中确认比例尺寸' : errors.length ? errors.join(' · ') : (added.length+' 个文件已保存'));
+      setToast(generatedPreview ? '已按照片识别双侧开口并生成眼镜预览，可补侧面、俯视和实测尺寸' : errors.length ? errors.join(' · ') : (added.length+' 个文件已保存'));
     } finally {setBusy(false);}
   }
   async function convertStep() {
@@ -491,7 +505,7 @@ export default function App() {
   function moveAsset() {
     const target = projects.find(p=>p.id===cropInput.current?.value);
     if (!asset || !target || target.id===project.id) return;
-    setProjects(items=>items.map(p => p.id===target.id ? {...p,assets:[...p.assets,{...asset,main:false}]} : p.id===project.id ? {...p,assets:p.assets.filter(a=>a.id!==asset.id)} : p));
+    setProjects(items=>items.map(p => p.id===target.id ? {...p,assets:[...p.assets,{...asset,main:false}]} : p.id===project.id ? {...p,...stalePhotoModel(p,asset.id),assets:p.assets.filter(a=>a.id!==asset.id)} : p));
     setSelected(cover?.id===asset.id ? '' : cover?.id);
     setToast('素材已移动到 '+target.name);
   }
