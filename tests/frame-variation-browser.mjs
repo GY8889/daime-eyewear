@@ -104,7 +104,7 @@ try {
     }));
     await page.locator('.materials input[type=file][multiple]').setInputFiles(files);
     await page.getByText(setting.files.length+' 个原始文件已保存',{exact:true}).waitFor({timeout:50000});
-    await page.getByRole('button',{name:'用多角度照片生成 3D',exact:true}).click();
+    await page.getByRole('button',{name:'3D 模型',exact:true}).click();
     const output=page.locator('.multiview-state,.multiview-error');
     await output.waitFor({timeout:85000});
     if (await output.getAttribute('role')==='alert') {

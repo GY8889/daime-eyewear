@@ -18,7 +18,7 @@ async function activeProject(page) {
 }
 
 async function verifyCleanup(page) {
-  const cleanup = page.getByRole('button',{name:'去除杂乱环境',exact:true});
+  const cleanup = page.getByRole('button',{name:'智能去背',exact:true});
   assert.equal(await cleanup.count(),1);
   assert.equal(await page.getByRole('button',{name:'提取眼镜主体'}).count(),0);
   const original = page.locator('.photo-surface img.canvas-base');
@@ -66,8 +66,12 @@ try {
   await page.getByRole('button',{name:/DW5877 实拍资料/}).click();
   const cleaned=await verifyCleanup(page);
 
-  await page.getByRole('button',{name:'用多角度照片生成 3D',exact:true}).click();
+  await page.getByRole('button',{name:'3D 模型',exact:true}).click();
   await page.getByText('模型已生成，可旋转查看并与原图对照。').waitFor({timeout:60000});
+  await page.locator('.view-toggle').getByRole('button',{name:'照片',exact:true}).click();
+  await page.getByRole('button',{name:'3D 模型',exact:true}).click();
+  assert.equal(await page.getByRole('button',{name:'3D 模型',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.equal(await page.getByRole('button',{name:'正在生成 3D…'}).count(),0);
   assert.equal(await page.getByLabel('盒宽 A（mm）').isVisible(),false,'Advanced measurement controls should start collapsed');
   await page.screenshot({path:screenshots+'/multiview-build-desktop.png'});
   await page.getByText('查看各张照片的用途',{exact:true}).click();
@@ -145,7 +149,7 @@ try {
   await phone.getByText(/5 个原始文件已保存/).waitFor({timeout:45000});
   assert.match(await phone.locator('.canvas-corner-label').textContent(),/原图/);
   assert.equal(await phone.locator('.model-viewer canvas').count(),0);
-  await phone.getByRole('button',{name:'用多角度照片生成 3D',exact:true}).click();
+  await phone.getByRole('button',{name:'3D 模型',exact:true}).click();
   await phone.getByText('模型已生成，可旋转查看并与原图对照。').waitFor({timeout:60000});
   await phone.getByRole('button',{name:'对照实拍与模型'}).click({timeout:35000});
   await phone.getByRole('dialog',{name:'实拍与模型对照'}).getByAltText('同角度 3D 模型').waitFor();

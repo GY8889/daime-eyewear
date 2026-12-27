@@ -7,7 +7,7 @@ import {editReference,pdfPage,referenceFor,ReferenceImage,ReferenceLayers} from 
 import {asBlob,enhance} from './photo.js';
 import {glassesCleanupMethod,subjectFor} from './subject-photo.js';
 import {extractGlassesPhoto} from './glasses-cleanup.js';
-import {photoModelUsesAsset} from './photo-model.js';
+import {multiviewPhotoSources,photoModelUsesAsset} from './photo-model.js';
 import ProjectPicker from './ProjectPicker.jsx';
 
 const ModelViewer = lazy(() => import('./ModelViewer.jsx'));
@@ -57,8 +57,8 @@ function stalePhotoModel(project, assetId) {
 function Help({close}) {
   return <div className="modal-backdrop" onClick={close}><section className="dialog" role="dialog" aria-modal="true" aria-label="工作台帮助" onClick={e=>e.stopPropagation()}>
     <div className="dialog-heading"><h2>工作台帮助</h2><button className="icon-button" aria-label="关闭" onClick={close}><X size={19}/></button></div>
-    <p>批量上传同一款的正面、背面、左右侧、俯视和 45° 照片。主画布可直接查看原图或去除杂乱环境。</p>
-    <p>用多角度照片生成 3D，然后核对尺寸、渲染商品图并发布。</p>
+    <p>批量上传同一款的正面、背面、左右侧、俯视和 45° 照片。主画布可查看原图，或用「智能去背」生成透明背景图。</p>
+    <p>点击主画布的「3D 模型」生成或查看模型，再核对尺寸、渲染商品图并发布。</p>
     <p>本地使用示例门店。店铺公开访问、微信扫码和支付等状态以当前环境为准。</p>
   </section></div>;
 }
@@ -219,7 +219,6 @@ export default function App() {
   const asset = project.assets.find(a=>a.id===selected);
   const cover = project.assets.find(a=>a.main) || project.assets.find(a=>a.kind==='image'&&a.view==='angle');
   const imageList = project.assets.filter(a=>a.kind==='image');
-  const canBuildPhotos = (stage===0 || stage===1) && imageList.some(productPhoto);
   const displayedImage = asset?.kind === 'image' ? asset : cover;
   const subject = displayedImage ? subjectFor(project,displayedImage) : null;
   const subjectEligible = (!asset || asset.kind==='image') && productPhoto(displayedImage);
@@ -243,6 +242,7 @@ export default function App() {
   const hasLocalModel = !!(project.model || sceneParams);
   const externalViewer = !hasLocalModel ? project.externalViewer : null;
   const hasModel = hasLocalModel || !!externalViewer;
+  const canBuildPhotos = !hasModel && multiviewPhotoSources(project).length>0;
   const subjectBounds = subject?.bounds;
   const subjectFrame = Array.isArray(subjectBounds) && subjectBounds.length===4 && subjectBounds.every(Number.isFinite) && subjectBounds[2]>0 && subjectBounds[3]>0 && subject.imageWidth>0 && subject.imageHeight>0
     ? [subjectBounds[0]*subject.imageWidth,subjectBounds[1]*subject.imageHeight,subjectBounds[2]*subject.imageWidth,subjectBounds[3]*subject.imageHeight] : null;
@@ -360,6 +360,14 @@ export default function App() {
     if (next===0 || next===1) setMode('photo');
     else if (project.model || project.parameters || project.externalViewer) setMode('3d');
     else setMode('photo');
+  }
+  function openModelView() {
+    if (hasModel) {
+      setMode('3d');
+    } else if (canBuildPhotos) {
+      openStep(3);
+      setAutoBuild(true);
+    }
   }
   function selectAsset(a) {
     setSelected(a.id);
@@ -708,14 +716,16 @@ export default function App() {
         <section className="studio-card central">
           <header className="panel-header canvas-header"><span className="panel-icon"><Focus size={18}/></span><div><h2>主画布</h2><p>{mode==='3d'?'模型与视角':'商品素材'}</p></div>
             <button className="button light materials-toggle" aria-controls="workbench-materials" aria-expanded={materialsOpen} onClick={()=>setMaterialsOpen(value=>!value)}><Images size={14}/>{materialsOpen?'收起素材':'展开素材'}</button>
-            {!usePortrait && <div className="view-toggle"><button className={mode==='photo'?'active':''} onClick={setPhotoMode}><Image size={15}/>照片</button><button className={mode==='3d'?'active':''} disabled={!hasModel} onClick={()=>setMode('3d')}><Box size={15}/>3D 模型</button></div>}
+            {!usePortrait && <div className="view-toggle">
+              <button type="button" className={mode==='photo'?'active':''} aria-pressed={mode==='photo'} onClick={setPhotoMode}><Image size={15}/>照片</button>
+              <button type="button" className={mode==='3d'?'active':''} aria-pressed={mode==='3d'} disabled={busy || cleanupPending || (!hasModel && !canBuildPhotos)}
+                title={hasModel?'查看 3D 模型':canBuildPhotos?'用已上传照片生成 3D 模型':'上传照片后可生成 3D 模型'}
+                onClick={openModelView}><Box size={15}/>3D 模型</button>
+            </div>}
           </header>
-          {(canBuildPhotos || (mode==='photo' && subjectEligible)) && <div className="subject-canvas-actions">
-            {mode==='photo' && subjectEligible && <>
-              <button type="button" className="button light" onClick={cleanEnvironment} disabled={cleanupPending || busy} aria-pressed={cleanVisible}><Sparkles size={15}/>{cleanupPending?'正在去除杂乱环境…':'去除杂乱环境'}</button>
-              {(cleanVisible || (shownPhoto && showProcessed)) && <button type="button" className="button light" onClick={()=>showCleanPhoto(null)}>查看原图</button>}
-            </>}
-            {canBuildPhotos && <button type="button" className="button button-primary photo-build-action" disabled={busy || cleanupPending} onClick={()=>{openStep(3);setAutoBuild(true);}}><Box size={16}/>用多角度照片生成 3D</button>}
+          {mode==='photo' && subjectEligible && <div className="subject-canvas-actions">
+            <button type="button" className="button light" onClick={cleanEnvironment} disabled={cleanupPending || busy} aria-pressed={cleanVisible} title="从原图自动分离眼镜与背景"><Sparkles size={15}/>{cleanupPending?'正在去背…':'智能去背'}</button>
+            {(cleanVisible || (shownPhoto && showProcessed)) && <button type="button" className="button light" onClick={()=>showCleanPhoto(null)}>查看原图</button>}
           </div>}
           {expanded ? <div className="modal-backdrop" onClick={()=>setExpanded(false)}><section className="dialog expanded" onClick={e=>e.stopPropagation()}>{canvas}</section></div> : canvas}
           {showCompare && shownPhoto && !align && <div className="compare-slider"><small>原图</small><input type="range" min="0" max="100" value={compare} onChange={e=>setCompare(+e.target.value)} aria-label="原图与修图对比比例"/><small>处理结果</small></div>}

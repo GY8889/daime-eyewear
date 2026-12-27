@@ -60,13 +60,13 @@ try{
   await page.screenshot({path:fileURLToPath(new URL('./photo-controls.png',evidence)),fullPage:false});reports.push('Photo UI passed all six common and four advanced sliders, all individual resets, apply, white balance, result-only and comparison, PNG download, preserved-original variant saving, restore and local automatic correction.');
  }
  if(phase==='all'||phase==='subject'){
-  const own=await create('自动去除杂乱环境验收');
+  const own=await create('智能去背验收');
   await upload([{name:'现场眼镜-front.jpg',mimeType:'image/jpeg',buffer:await readFile(path.join(projectRoot,'public/samples/dw5877/grid-original-06.jpg'))}]);
   const original=page.locator('.photo-surface img.canvas-base');
   await original.evaluate(image=>image.decode());
   const url=await original.getAttribute('src');
   assert.equal(await page.getByRole('button',{name:'提取眼镜主体'}).count(),0);
-  const clean=page.getByRole('button',{name:'去除杂乱环境',exact:true});
+  const clean=page.getByRole('button',{name:'智能去背',exact:true});
   assert.equal(await clean.count(),1);
   await clean.click();
   await page.locator('.subject-display').waitFor();

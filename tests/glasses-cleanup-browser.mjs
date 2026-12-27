@@ -14,6 +14,8 @@ try {
     await page.getByRole('button',{name:'新建款式',exact:true}).click();
     await page.getByLabel('款式名称').fill('原图自动整理 · '+profile);
     await page.getByRole('button',{name:'创建草稿',exact:true}).click();
+    const generate = page.getByRole('button',{name:'3D 模型',exact:true});
+    assert.ok(await generate.isDisabled());
     const uploads = [];
     page.on('request',request=>{
       if (request.method()==='POST' && request.url().endsWith('/manage/uploads')) uploads.push(request);
@@ -32,11 +34,12 @@ try {
     }))));
     await page.getByText('5 个原始文件已保存',{exact:true}).waitFor();
     assert.equal(uploads.length,5,'batch upload must only save the untouched originals');
-    const generate = page.getByRole('button',{name:'用多角度照片生成 3D',exact:true});
     await generate.waitFor();
     assert.equal(await generate.count(),1);
-    assert.ok(await generate.evaluate(button=>Boolean(button.closest('.central'))),'mobile generation is immediately accessible at the main canvas');
-    const cleanup = page.getByRole('button',{name:'去除杂乱环境',exact:true});
+    assert.equal(await generate.isEnabled(),true);
+    assert.equal(await page.getByRole('button',{name:'用多角度照片生成 3D',exact:true}).count(),0);
+    assert.ok(await generate.evaluate(button=>Boolean(button.closest('.canvas-header'))),'generation is accessible in the main canvas header');
+    const cleanup = page.getByRole('button',{name:'智能去背',exact:true});
     assert.equal(await cleanup.count(),1);
     assert.equal(await page.getByRole('button',{name:/提取眼镜主体/}).count(),0);
     const firstPhoto = page.locator('.canvas-base').first();
