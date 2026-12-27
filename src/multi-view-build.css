@@ -1,0 +1,61 @@
+.multiview-build {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 13px;
+}
+.multiview-heading { display: flex; align-items: center; gap: 9px; }
+.multiview-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: #e8f1e1;
+  color: #3d5740;
+}
+.multiview-heading h3 { font-size: 15px; }
+.multiview-heading p { color: #586653; font-size: 12px; }
+.multiview-angles { display: flex; flex-wrap: wrap; gap: 5px; list-style: none; padding: 0; margin: 0; }
+.multiview-angles li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 4px 7px;
+  border: 1px solid #e2e8df;
+  border-radius: 6px;
+  color: #556453;
+  background: #fafbf9;
+  font-size: 11px;
+}
+.multiview-angles li.has-photos { border-color: #dae8d3; background: #edf5e8; color: #375631; }
+.multiview-angles small { font-weight: 700; }
+.multiview-generate { min-height: 44px; }
+.multiview-state,.multiview-error,.multiview-feedback {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 7px;
+  padding: 8px 9px;
+  font-size: 12px;
+}
+.multiview-state { background: #eff5ea; color: #375338; }
+.multiview-error { background: #fdf0e9; color: #773c26; }
+.multiview-feedback { justify-content: space-between; background: #eff5ea; color: #375338; }
+.multiview-state svg,.multiview-error svg { flex: none; }
+.multiview-details { margin-top: 0; }
+.multiview-build label.multiview-photo {
+  display: grid;
+  grid-template-columns: 40px minmax(0,1fr) minmax(65px,auto);
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 7px;
+  font-size: 11px;
+}
+.multiview-photo img { width: 40px; height: 34px; object-fit: cover; border-radius: 4px; background: #edf1ea; }
+.multiview-photo span,.multiview-evidence li { overflow-wrap: anywhere; }
+.multiview-photo select { width: 100%; padding-inline: 3px; }
+.multiview-evidence { list-style: none; padding: 0; margin: 0; }
+.multiview-evidence li { display: grid; gap: 3px; padding: 5px 2px; border-bottom: 1px solid #e7ece4; font-size: 11px; }
+.multiview-evidence span { color: #576653; }

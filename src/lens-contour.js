@@ -1,7 +1,7 @@
 import { imageCanvas } from './photo.js';
 import { backgroundMask } from './subject-photo.js';
 
-const retryMessage = '未找到两侧清晰且相似的镜片开口，请改用正面照片、先修正主体，或手动描绘镜片轮廓';
+const retryMessage = '未找到两侧清晰的镜片开口，请补拍一张完整正面照';
 
 function closeSmallGaps(binary, width, height) {
   const expanded = new Uint8Array(binary.length);
@@ -107,7 +107,12 @@ function radialContour(hole, labels, width, height, frameLabels) {
     const thickness = outer[index] ?? typical;
     return [x * (width - 1) + Math.cos(angle) * thickness, (1 - y) * (height - 1) + Math.sin(angle) * thickness];
   }) : null;
-  return { points: smooth, ring };
+  return { points: smooth, ring, samplePoints: points.flatMap(([x,y], index)=>{
+    if(outer[index]==null || outer[index]<1) return [];
+    const angle = index * Math.PI * 2 / points.length;
+    const half = outer[index] * .57;
+    return [[x+Math.cos(angle)*half/(width-1),y-Math.sin(angle)*half/(height-1)]];
+  }) };
 }
 
 function fillPolygon(mask, width, height, polygon) {
@@ -205,13 +210,13 @@ function frameOutline(left, right, contours, frames, width, height) {
   return outsideBoundary(index => joined.labels[index] === leftId, width, height);
 }
 
-export function lensContourFromMask(alpha, width, height) {
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 40 || height < 30 || alpha?.length !== width * height) throw new Error('照片分辨率过低，请上传清晰正面图或手动描绘');
+export function lensContourFromMask(alpha, width, height, { oblique = false } = {}) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 40 || height < 30 || alpha?.length !== width * height) throw new Error('照片分辨率过低，请上传清晰正面图');
   const binary = closeSmallGaps(Uint8Array.from(alpha, value => value >= 100 ? 1 : 0), width, height);
   const holes = components(binary, width, height, 0);
   const frames = components(binary, width, height, 1);
   const candidates = holes.groups.filter(hole => !hole.edge && hole.area >= Math.max(45, width * height * .0008) && hole.area < width * height * .22
-    && hole.width >= width * .035 && hole.height >= height * .035 && hole.width / hole.height >= .65 && hole.width / hole.height <= 3.2
+    && hole.width >= width * .035 && hole.height >= height * .035 && hole.width / hole.height >= (oblique ? .42 : .65) && hole.width / hole.height <= 3.2
     && hole.area / (hole.width * hole.height) > .48 && hole.center[1] < height * .8).map(hole => ({ ...hole, frame: enclosingFrame(hole, holes.labels, frames.labels, width, frames.groups) }));
   const pairs = [];
   for (let i = 0; i < candidates.length; i++) for (let j = i + 1; j < candidates.length; j++) {
@@ -219,19 +224,20 @@ export function lensContourFromMask(alpha, width, height) {
     const averageWidth = (left.width + right.width) / 2, averageHeight = (left.height + right.height) / 2;
     const gap = right.left - left.right;
     if (!left.frame || left.frame !== right.frame || gap < averageWidth * .05 || gap > averageWidth * 1.15) continue;
-    if (Math.min(left.area, right.area) / Math.max(left.area, right.area) < .65) continue;
-    if (Math.min(left.width, right.width) / Math.max(left.width, right.width) < .75 || Math.min(left.height, right.height) / Math.max(left.height, right.height) < .75) continue;
-    if (Math.abs(left.center[1] - right.center[1]) > averageHeight * .2) continue;
+    if (Math.min(left.area, right.area) / Math.max(left.area, right.area) < (oblique ? .43 : .65)) continue;
+    if (Math.min(left.width, right.width) / Math.max(left.width, right.width) < (oblique ? .53 : .75) || Math.min(left.height, right.height) / Math.max(left.height, right.height) < (oblique ? .62 : .75)) continue;
+    if (Math.abs(left.center[1] - right.center[1]) > averageHeight * (oblique ? .38 : .2)) continue;
     const frame = frames.groups[left.frame - 1];
     const lensSpan = right.right - left.left;
-    if (lensSpan < width * .16 || lensSpan > width * .96 || frame.width > lensSpan * 1.7 || frame.height > averageHeight * 2.5) continue;
+    if (lensSpan < width * .16 || lensSpan > width * .96 || frame.width > lensSpan * (oblique ? 2.15 : 1.7) || frame.height > averageHeight * 2.5) continue;
     pairs.push([left, right]);
   }
-  if (pairs.length !== 1) throw new Error(pairs.length > 1 ? '检测到多组相似开口，请只保留同一副眼镜，或手动描绘轮廓' : retryMessage);
+  if (pairs.length !== 1) throw new Error(pairs.length > 1 ? '检测到多组相似开口，请每张照片只拍一副眼镜' : retryMessage);
   const [left, right] = pairs[0];
   const contours = [left, right].map(hole => radialContour(hole, holes.labels, width, height, frames.labels));
   const lensContours = contours.map(contour => contour.points);
   return { points: lensContours[1], lensContours, outerContour: frameOutline(left, right, contours, frames.labels, width, height),
+    rimSamples: contours.flatMap(contour=>contour.samplePoints),
     lensBounds: [right.left / width, right.top / height, right.width / width, right.height / height],
     pairedBounds: [left.left / width, Math.min(left.top, right.top) / height, (right.right - left.left + 1) / width, (Math.max(left.bottom, right.bottom) - Math.min(left.top, right.top) + 1) / height],
     method: 'paired-lens-openings-v2', imageWidth: width, imageHeight: height, approximate: true };
@@ -240,26 +246,31 @@ export function lensContourFromMask(alpha, width, height) {
 export async function detectLensContour(url) {
   const canvas = await imageCanvas(url, 640);
   const pixels = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
+  return detectLensContourFromPixels(pixels);
+}
+
+export function detectLensContourFromPixels(pixels, options = {}) {
+  const {width,height}=pixels;
   let transparent = 0;
   for (let index = 3; index < pixels.data.length; index += 4) if (pixels.data[index] < 30) transparent++;
   let reason = retryMessage;
   try {
-    const alpha = transparent > canvas.width * canvas.height * .03
-      ? Uint8ClampedArray.from({ length: canvas.width * canvas.height }, (_, index) => pixels.data[index * 4 + 3])
+    const alpha = transparent > width * height * .03
+      ? Uint8ClampedArray.from({ length: width * height }, (_, index) => pixels.data[index * 4 + 3])
       : backgroundMask(pixels, { tolerance: 24 }).alpha;
-    return lensContourFromMask(alpha, canvas.width, canvas.height);
+    return lensContourFromMask(alpha, width, height, options);
   } catch (error) { reason = error.message; }
   // Reflections may tint the entire transparent lens. Dark rim masks retain its opening.
   for (const threshold of [55, 75, 95, 115, 135, 155]) {
-    const alpha = new Uint8ClampedArray(canvas.width * canvas.height);
+    const alpha = new Uint8ClampedArray(width * height);
     for (let index = 0; index < alpha.length; index++) {
       const offset = index * 4;
       const light = pixels.data[offset] * .2126 + pixels.data[offset + 1] * .7152 + pixels.data[offset + 2] * .0722;
       alpha[index] = pixels.data[offset + 3] >= 100 && light < threshold ? 255 : 0;
     }
     try {
-      return { ...lensContourFromMask(alpha, canvas.width, canvas.height), method: 'paired-lens-rim-v3', threshold };
+      return { ...lensContourFromMask(alpha, width, height, options), method: 'paired-lens-rim-v3', threshold };
     } catch {}
   }
-  throw new Error(reason.includes('手动描绘') ? reason : reason + '，也可手动描绘镜片轮廓');
+  throw new Error(reason===retryMessage || reason.includes('多组') ? reason : retryMessage);
 }

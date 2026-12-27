@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {RotateCcw,X} from 'lucide-react';
 
-const views = {front:'正面',side:'右侧',left:'左侧',top:'俯视'};
+const views = {front:'正面',back:'背面',side:'右侧',left:'左侧',angle:'45°',top:'俯视'};
 function topRotation(project) {
   const profiles = project.photoGeometryEvidence?.profiles;
   const record = profiles?.Right?.top || profiles?.Left?.top;
@@ -20,10 +20,13 @@ export default function PhotoModelCompare({photo, project, viewer, close}) {
   const tagged = (id, fallback) => project.assets.find(item=>item.id===id && item.kind==='image') ||
     project.assets.find(item=>fallback.includes(item.view) && item.kind==='image' && !item.referenceOnly);
   const sources = project.modelProvenance?.profileSources;
+  const analyzedPhoto = view => project.modelProvenance?.views?.find(item=>(item.inferredView || item.view)===view && item.uses?.length)?.assetId;
   const photos = {
     front:photo,
-    side:tagged(sources?.Right?.side?.assetId,['right','side']),
+    back:tagged(analyzedPhoto('back'),['back']),
+    side:tagged(sources?.Right?.side?.assetId || analyzedPhoto('side'),['right','side']),
     left:tagged(sources?.Left?.side?.assetId,['left']),
+    angle:tagged(analyzedPhoto('angle'),['angle']),
     top:tagged(sources?.Right?.top?.assetId || sources?.Left?.top?.assetId,['top']),
   };
   useEffect(()=>{

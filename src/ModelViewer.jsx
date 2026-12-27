@@ -8,20 +8,22 @@ import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {buildGlasses,generatedMeasurements} from './geometry.js';
 import {asBlob} from './photo.js';
 
-const directions = {front:[0,0,1],angle:[.78,.34,1],side:[1,.04,.06],detail:[.82,.26,1],top:[.1,1,.01]};
+const directions = {front:[0,0,1],back:[0,0,-1],angle:[.78,.34,1],side:[1,.04,.06],detail:[.82,.26,1],top:[.1,1,.01]};
 const defaultAngle = 'angle';
 const referenceViews = {
   front: [[0,0,1],[0,1,0]],
+  back: [[0,0,-1],[0,1,0]],
   side: [[1,0,0],[0,1,0]],
   left: [[-1,0,0],[0,1,0]],
+  angle: [[1,.16,1],[0,1,0]],
   top: [[0,1,0],[0,0,1]],
 };
 
 function referenceCamera(view, state) {
   const [axis, up] = referenceViews[view] || referenceViews.front;
   const extent = new T.Box3().setFromObject(state.root,true).getSize(new T.Vector3()).toArray();
-  const height = view==='top' ? extent[2] : extent[1];
-  const width = ['side','left'].includes(view) ? extent[2] : extent[0];
+  const height = view==='top' ? extent[2] : view==='angle' ? extent[1]+.12*(extent[0]+extent[2]) : extent[1];
+  const width = ['side','left'].includes(view) ? extent[2] : view==='angle' ? (extent[0]+extent[2])/Math.SQRT2 : extent[0];
   const half = Math.max(height,width/1.5)*.575;
   const camera = new T.OrthographicCamera(-half*1.5,half*1.5,half,-half,.0001,state.scale*6);
   camera.up.set(...up);

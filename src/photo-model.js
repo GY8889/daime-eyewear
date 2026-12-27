@@ -7,6 +7,13 @@ export function photoModelSources(project) {
   return project.assets.filter(asset => asset.kind === 'image' && !asset.referenceOnly && !['cad', 'grid'].includes(asset.view));
 }
 
+const originalViews = new Set(['front','left','right','side','back','top','angle','unassigned','detail','']);
+export function multiviewPhotoSources(project) {
+  return photoModelSources(project).filter(asset=>!asset.part && !asset.derivedFrom &&
+    !asset.id.startsWith('retouch-') && !(asset.originalUrl===null && asset.prior) &&
+    originalViews.has(asset.view || ''));
+}
+
 export function matchesPhotoModelSource(record, source) {
   return Boolean(record && source && record.sourceId === source.id && record.sourceUrl === source.url);
 }
@@ -151,7 +158,14 @@ function profilePoints(record, view, templateLength) {
   if (scaled.some(([t, offset], index) => !Number.isFinite(offset) || Math.abs(offset) > templateLength * .6 || (index > 0 && t <= scaled[index - 1][0]))) {
     throw new Error('请按铰链到脚套的顺序修改镜腿测点，并复核拍摄角度');
   }
-  return scaled;
+  if (!record.sections?.length) return scaled;
+  // Preserve both attachment points while suppressing pixel-scale ridge jitter.
+  return scaled.map(([t, offset], i) => {
+    if(!i || i===scaled.length-1) return [t,offset];
+    const [before, a]=scaled[i-1], [after, b]=scaled[i+1];
+    const line=a+(b-a)*(t-before)/(after-before);
+    return [t,offset*.64+line*.36];
+  });
 }
 
 export function validPhotoEvidence(project, record) {
@@ -212,6 +226,11 @@ export function createPhotoModel(project, source, parameters, contourMode, conto
       const profile = (profiles[side] ||= {});
       profile[view] = profilePoints(record, view, numeric.temple);
       if (view === 'side' && record.heightMm >= .5 && record.heightMm <= 20) profile.height = +record.heightMm;
+      if (Array.isArray(record.sections)) {
+        const sections = record.sections.filter(([position,ratio])=>position>=0 && position<=1 && ratio>0 && ratio<=.10)
+          .map(([position,ratio])=>[position,Math.max(.55,Math.min(12,ratio*numeric.temple))]);
+        if (sections.length>=3) profile[view==='side'?'heights':'widths']=sections;
+      }
       if (record.tipStart >= .5 && record.tipStart <= .95 && (view === 'side' || profile.tipStart == null)) profile.tipStart = +record.tipStart;
       (profileSources[side] ||= {})[view] = { assetId: record.assetId, sourceUrl: record.sourceUrl };
     }
@@ -223,7 +242,7 @@ export function createPhotoModel(project, source, parameters, contourMode, conto
       methodVersion: photoModelMethod, sourceId: source.id, sourceUrl: source.url, sourceName: source.name,
       contourMethod: manualPair ? 'traced' : custom ? contourMode : 'standard-approximation', approximate: true,
       frontEvidence: front?.outline ? (reviewed ? 'reviewed-outline' : 'detected-outline') : front ? 'paired-openings' : 'single-opening-or-template',
-      profileSources,
+    profileSources,
       dimensionSource: 'operator-confirmed-input', dimensionStatus: 'confirmed-input', createdAt: new Date().toISOString(),
     },
   };
@@ -231,6 +250,7 @@ export function createPhotoModel(project, source, parameters, contourMode, conto
 
 export function photoModelUsesAsset(provenance, assetId) {
   return Boolean(assetId && (provenance?.sourceId === assetId ||
+    provenance?.views?.some(view=>view.assetId===assetId && view.uses?.length) ||
     Object.values(provenance?.profileSources || {}).some(side => Object.values(side).some(view => view.assetId === assetId))));
 }
 

@@ -12,8 +12,9 @@ import {
 import './customer.css';
 
 const yuan = value => '¥' + Number(value || 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
-const photoViews = { cover: '商品主图', front: '正面', angle: '45°', side: '侧面', detail: '细节' };
-const cameraViews = { front: 'front', '正面': 'front', angle: 'angle', '45°': 'angle', side: 'side', '侧面': 'side', detail: 'detail', '细节': 'detail', '局部': 'detail' };
+const photoViews = { cover: '商品主图', front: '正面', angle: '45°', side: '侧面', back: '背面', top: '俯视', detail: '细节' };
+const cameraViews = { front: 'front', '正面': 'front', angle: 'angle', '45°': 'angle', side: 'side', '侧面': 'side',
+  back: 'back', '背面': 'back', top: 'top', '俯视': 'top', detail: 'detail', '细节': 'detail', '局部': 'detail' };
 const pointLabels = ['左侧面颊', '右侧面颊', '硬币横径起点', '硬币横径终点', '硬币纵径起点', '硬币纵径终点'];
 const baseTuning = { scale: 1, x: 0, y: 0, roll: 0 };
 const dimensions = [['a', '镜片宽 A'], ['b', '镜片高 B'], ['dbl', '镜片间距 DBL'], ['temple', '镜腿长'], ['width', '镜框总外宽']];
@@ -337,6 +338,7 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure, startin
   const face = useRef(null);
   const tuningLive = useRef(baseTuning);
   const overlayLive = useRef(null);
+  const modelLive = useRef(null);
   const [tuning, setTuning] = useState(baseTuning);
   const [mode, setMode] = useState('photo');
   const [status, setStatus] = useState('');
@@ -347,6 +349,8 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure, startin
   const [replaceAt, setReplaceAt] = useState(0);
   const [overlay, setOverlay] = useState(null);
   const [overlayState, setOverlayState] = useState('loading');
+  const [modelState, setModelState] = useState('idle');
+  const modelReady = modelState === 'ready';
   const [aligned, setAligned] = useState(false);
   const [manualConfirmed, setManualConfirmed] = useState(false);
 
@@ -363,6 +367,27 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure, startin
     else setOverlayState('generic');
     return () => { active = false; };
   }, [product.id, product.modelMap, product.tryOnOverlay]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    if (product.model && (product.modelMap?.orientation || product.snapshot?.photoModel === true)) {
+      setModelState('loading');
+      import('./tryon-model.js').then(
+        ({ openTryOnModel }) => openTryOnModel(product, controller.signal, () => {
+          if (!controller.signal.aborted) setModelState('unavailable');
+        }),
+      ).then(result => {
+        if (controller.signal.aborted) { result?.dispose(); return; }
+        modelLive.current = result;
+        setModelState(result ? 'ready' : 'unavailable');
+      }).catch(() => { if (!controller.signal.aborted) setModelState('unavailable'); });
+    } else setModelState('unavailable');
+    return () => {
+      controller.abort();
+      modelLive.current?.dispose();
+      modelLive.current = null;
+    };
+  }, [product]);
 
   const stopCamera = useCallback(() => {
     if (activeCamera.current) {
@@ -381,9 +406,9 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure, startin
     tuningLive.current = tuning;
     overlayLive.current = overlay;
     if (!camera && display.current && source.current) {
-      paintTryOn(display.current, source.current, product, face.current, tuning, overlay);
+      paintTryOn(display.current, source.current, product, face.current, tuning, overlay, modelLive.current);
     }
-  }, [tuning, camera, product, overlay, mode, calibrate]);
+  }, [tuning, camera, product, overlay, mode, calibrate, modelReady]);
 
   const startPhoto = async (input, type) => {
     const ticket = ++generation.current;
@@ -404,7 +429,7 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure, startin
       if (uploaded) onPhotoOpened(input);
       source.current = prepared;
       face.current = null;
-      paintTryOn(display.current, prepared, product, null, baseTuning, overlayLive.current);
+      paintTryOn(display.current, prepared, product, null, baseTuning, overlayLive.current, modelLive.current);
       setLoaded(true);
       setStatus('正在检测面部关键点');
       try {
@@ -418,7 +443,7 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure, startin
         if (ticket !== generation.current) return;
         setStatus('面部模型暂不可用，请手动调整。');
       }
-      paintTryOn(display.current, prepared, product, face.current, tuningLive.current, overlayLive.current);
+      paintTryOn(display.current, prepared, product, face.current, tuningLive.current, overlayLive.current, modelLive.current);
     } catch (error) {
       if (ticket === generation.current) setStatus(error.message);
     } finally {
@@ -465,6 +490,7 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure, startin
       setLoaded(true);
       setStatus('正在加载面部追踪');
       let timing = 0;
+      let lastPaint = 0;
       let detector = null;
       let liveFace = null;
       getLandmarker('VIDEO').then(value => {
@@ -482,7 +508,10 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure, startin
           } catch { liveFace = null; }
           setAligned(Boolean(liveFace));
         }
-        if (display.current) paintTryOn(display.current, player, product, liveFace, tuningLive.current, overlayLive.current);
+        if (display.current && t - lastPaint >= 1000 / 24) {
+          lastPaint = t;
+          paintTryOn(display.current, player, product, liveFace, tuningLive.current, overlayLive.current, modelLive.current);
+        }
         requestAnimationFrame(loop);
       };
       requestAnimationFrame(loop);
@@ -515,7 +544,10 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure, startin
       <div><h1>试戴 {product.name}</h1><p>{product.color} · {productSpec(product)}</p></div>
       <NavButton icon={Glasses} onClick={changeProduct}>换款试戴</NavButton>
     </div>
-    {overlayState === 'generic' && <Notice>当前为通用镜架轮廓，商品试戴素材待补充。</Notice>}
+    {modelReady ? <p className="cu-fineprint">同款 3D 试戴 · 镜架随脸部朝向转动</p>
+      : overlayState === 'ready' ? <p className="cu-fineprint">同款正面图试戴</p>
+        : modelState === 'loading' ? <Notice>正在加载同款 3D。</Notice>
+        : overlayState === 'generic' && <Notice>当前为通用镜架轮廓，商品试戴素材待补充。</Notice>}
     <div className="cu-try-grid">
       <div className="cu-fit-stage">
         <canvas ref={display} className="cu-try-canvas" hidden={!loaded || calibrate} aria-label="试戴画布"/>
@@ -545,7 +577,8 @@ function TryOn({ product, photos, onAdd, toCard, measurement, onMeasure, startin
         {loaded && !aligned && !calibrate && <label className="cu-check"><input type="checkbox" checked={manualConfirmed}
           onChange={event => setManualConfirmed(event.target.checked)}/> 我已检查镜架位置，确认保存这张手动试戴照。</label>}
         <div className={'cu-section-row cu-fit-actions' + (calibrate ? ' cu-fit-actions-inline' : '')}>
-          <button type="button" className="cu-button cu-main" disabled={!loaded || calibrate || (!aligned && !manualConfirmed)} onClick={() => {
+          <button type="button" className="cu-button cu-main" disabled={!loaded || calibrate ||
+            (!modelReady && (overlayState === 'loading' || (modelState === 'loading' && overlayState !== 'ready'))) || (!aligned && !manualConfirmed)} onClick={() => {
             onAdd(display.current.toDataURL('image/jpeg', 0.93), photos.length === 5 ? replaceAt : -1);
             setStatus(photos.length === 5 ? '已替换候选照片。' : `已加入候选试戴（${photos.length + 1}/5）。`);
           }}><ImagePlus size={18}/> {photos.length === 5 ? '替换候选照片' : '加入候选试戴'}</button>

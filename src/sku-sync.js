@@ -1,7 +1,7 @@
 import {api,uploadFile} from './api.js';
 import {subjectFor} from './subject-photo.js';
 
-const renderViews=['front','angle','side','detail'];
+const renderViews=['front','angle','side','detail','back','top'];
 const commerceKeys=['price','stock','fitMin','fitMax','fitPenalty','isNew','catalogOpen'];
 
 export function workbenchModelSignature(project) {
@@ -17,13 +17,18 @@ export function productionForStore(project,cover,results,model,modelMap,modelPre
   }
   const dimensions=Object.fromEntries(results.filter(result=>result.nominal!==''&&result.nominal!=null).map(result=>[result.key,+result.nominal]));
   const verified=project.modelProvenance?.dimensionStatus!=='pending'&&results.filter(result=>result.key!=='local').every(result=>result.ok)&&Boolean(project.drawingSource?.trim());
+  const provenance=project.modelProvenance;
+  const modelProvenance=provenance ? {
+    methodVersion:provenance.methodVersion,dimensionStatus:provenance.dimensionStatus,
+    approximate:provenance.approximate,frontEvidence:provenance.frontEvidence,quality:provenance.quality,
+  } : null;
   return {
     sku:project.sku,name:project.name,color:project.color || '默认款色',category:project.category,
     dimensions,verified,cover:project.renders?.angle || project.renders?.front || picture(cover) || '',
     model:model || '',modelMap:modelMap || null,modelPreview:modelPreview || null,tryOnOverlay:tryOnOverlay || '',images,
     snapshot:{background:project.background,appearance:project.appearance,parts:project.replacement,
       view:project.renderSettings?.view || 'angle',lighting:'studio-v1',dimensions:results,source:project.drawingSource,
-      revision:project.revision,photoModel:Boolean(project.parameters),modelProvenance:project.modelProvenance || null,
+      revision:project.revision,photoModel:Boolean(project.parameters),modelProvenance,
       renderSettings:project.renderSettings || null,renderSnapshots:project.renderSnapshots || null,
       photoMeasurements:project.photoMeasurements || null,gridCalibrations:project.gridCalibrations || null,
       workbenchProjectId:project.id},
@@ -49,8 +54,11 @@ export async function syncWorkbenchProject({project,cover,results,storeId,viewer
       if(!isActive()) return null;
       model=(await uploadFile(new File([blob],project.sku+'.glb',{type:'model/gltf-binary'}))).url;
     }
+    const orientation = project.parameters
+      ? {right:'+X',up:'+Y',front:'+Z',temples:'-Z'}
+      : project.modelMap?.orientation;
     modelMap=project.parameters || +(project.modelMap?.scaleMmPerUnit || project.modelMap?.mmPerUnit)>0
-      ? {scaleMmPerUnit:1000,confirmedUnit:'m',rotationDegrees:[0,0,0]}
+      ? {scaleMmPerUnit:1000,confirmedUnit:'m',rotationDegrees:[0,0,0],...(orientation && {orientation})}
       : {...project.modelMap,rotationDegrees:[0,0,0]};
     modelPreview=null;
   }

@@ -26,16 +26,63 @@ function segment(p1,p2,r,depth,mat,name) {
 }
 const vec = (x,y,z) => new T.Vector3(x,y,z);
 
+function roundedOutline(input, limit) {
+  const vertices = input.map(([x,y])=>new T.Vector2(x,y));
+  const bounds = new T.Box2().setFromPoints(vertices);
+  const rounded = vertices.flatMap((point,index)=>{
+    const previous = vertices.at(index-1);
+    const next = vertices[(index+1)%vertices.length];
+    const incoming = previous.clone().sub(point), outgoing = next.clone().sub(point);
+    const a = incoming.length(), b = outgoing.length();
+    const dot = incoming.dot(outgoing)/(a*b);
+    if(a<.05 || b<.05 || dot>-.48) return [point];
+    const distance = Math.min(a*.27,b*.27,limit);
+    const start = point.clone().add(incoming.setLength(distance));
+    const end = point.clone().add(outgoing.setLength(distance));
+    return [0,.25,.5,.75,1].map(t=>start.clone().multiplyScalar((1-t)**2)
+      .addScaledVector(point,2*(1-t)*t).addScaledVector(end,t*t));
+  });
+  const box = new T.Box2().setFromPoints(rounded);
+  const scale = bounds.getSize(new T.Vector2()).divide(box.getSize(new T.Vector2()));
+  return rounded.map(point=>point.sub(box.min).multiply(scale).add(bounds.min));
+}
+
 function drawingPath(path, points, clockwise) {
-  const vertices = points.map(([x,y]) => new T.Vector2(x,y));
+  const vertices = roundedOutline(points,1.7);
   if (T.ShapeUtils.isClockWise(vertices) !== clockwise) vertices.reverse();
   vertices.forEach(({x,y}, index) => index ? path.lineTo(x,y) : path.moveTo(x,y));
   path.closePath();
   return path;
 }
 
+function smoothOuterNormals(geometry, shape) {
+  const points=shape.extractPoints();
+  const cornerNormals=new Map();
+  const hash=(x,y)=>Math.round(x*1000)+':'+Math.round(y*1000);
+  for(const loop of [points.shape,...points.holes]) {
+    if(loop[0].equals(loop.at(-1))) loop.pop();
+    for(let i=0;i<loop.length;i++) {
+      const point = loop[i], previous = loop.at(i-1), next = loop[(i+1)%loop.length];
+      const a = point.clone().sub(previous).normalize(),b = next.clone().sub(point).normalize();
+      if(a.dot(b)<.58) continue;
+      const tangent = a.add(b).normalize();
+      cornerNormals.set(hash(point.x,point.y),new T.Vector2(-tangent.y,tangent.x));
+    }
+  }
+  const pos=geometry.attributes.position, norm=geometry.attributes.normal;
+  for(let i=0;i<pos.count;i++) {
+    if(Math.abs(norm.getZ(i))>.01) continue;
+    const normal=cornerNormals.get(hash(pos.getX(i),pos.getY(i)));
+    if(!normal) continue;
+    const sameDirection=Math.sign(normal.x*norm.getX(i)+normal.y*norm.getY(i));
+    if (sameDirection) norm.setXYZ(i,normal.x*sameDirection,normal.y*sameDirection,0);
+  }
+}
+
 function flatExtrusion(shape, depth, finish, name) {
-  const mesh = new T.Mesh(new T.ExtrudeGeometry(shape, { depth, bevelEnabled:false }),finish);
+  const geometry = new T.ExtrudeGeometry(shape,{depth,bevelEnabled:false});
+  smoothOuterNormals(geometry,shape);
+  const mesh = new T.Mesh(geometry,finish);
   mesh.position.z = -depth/2;
   mesh.name = name;
   return mesh;
@@ -77,7 +124,15 @@ function profileValue(points, t) {
   if (after===0) return points[0][1];
   const [start,first] = points[after-1];
   const [end,second] = points[after];
-  return T.MathUtils.lerp(first,second,(t-start)/(end-start));
+  const length=end-start;
+  const slope=(second-first)/length;
+  const tangent=neighbor=>neighbor*slope>0 ? 2*neighbor*slope/(neighbor+slope) : 0;
+  const previous=points[after-2],next=points[after+1];
+  const startSlope=previous ? tangent((first-previous[1])/(start-previous[0])) : slope;
+  const endSlope=next ? tangent((next[1]-second)/(next[0]-end)) : slope;
+  const u=(t-start)/length, u2=u*u, u3=u2*u;
+  return (2*u3-3*u2+1)*first+(u3-2*u2+u)*startSlope*length +
+    (-2*u3+3*u2)*second+(u3-u2)*endSlope*length;
 }
 
 function sweptTemple(path, from, to, steps, radii, finish, name) {
@@ -131,11 +186,16 @@ function addProfiledTemple(group, label, sign, anchor, parameters, profile, fini
   );
   const height = Number.isFinite(profile?.height) && profile.height>0 ? profile.height/2 : 1.65;
   const tipWidth = (replacement?.width || 3.1)/2;
-  const arm = sweptTemple(path,0,join,44,t=>[T.MathUtils.lerp(1.2,1.08,t),height],finish,'Temple_'+label);
+  const projectedHeight=t=>profile?.height || !profile?.heights ? height : profileValue(profile.heights,t)/2;
+  const projectedWidth=t=>profile?.widths ? profileValue(profile.widths,t)/2 : null;
+  const arm = sweptTemple(path,0,join,44,t=>[
+    projectedWidth(t*join) ?? T.MathUtils.lerp(1.2,1.08,t),projectedHeight(t*join),
+  ],finish,'Temple_'+label);
   arm.userData.hingeZ = anchor.z;
   const tip = sweptTemple(path,join,1,22,t=>[
-    T.MathUtils.lerp(1.08,tipWidth,Math.min(t*4,1))*T.MathUtils.lerp(1,.67,t),
-    height*T.MathUtils.lerp(1,.74,t),
+    (!replacement && projectedWidth(T.MathUtils.lerp(join,1,t))) ||
+      T.MathUtils.lerp(1.08,tipWidth,Math.min(t*4,1))*T.MathUtils.lerp(1,.67,t),
+    projectedHeight(T.MathUtils.lerp(join,1,t)) * (profile?.heights ? 1 : T.MathUtils.lerp(1,.74,t)),
   ],tipFinish,'Tip_'+label);
   group.add(arm,tip);
 }
@@ -178,9 +238,14 @@ function buildPhotoFront(group, parameters, frontPaint, armsPaint, tipPaint, len
   if (wrap > 0) {
     // Bend the front projection and lens meshes together so openings remain matched.
     for (const {geometry} of group.children) {
-      const positions = geometry.attributes.position;
-      for (let i=0;i<positions.count;i++) positions.setZ(i,positions.getZ(i)-recess(positions.getX(i)));
-      geometry.computeVertexNormals();
+      const {position,normal}=geometry.attributes;
+      for (let i=0;i<position.count;i++) {
+        const x=position.getX(i);
+        position.setZ(i,position.getZ(i)-recess(x));
+        const slope=Math.abs(x)<halfWidth ? 2*wrap*x/halfWidth**2 : 0;
+        const n=vec(normal.getX(i)+slope*normal.getZ(i),normal.getY(i),normal.getZ(i)).normalize();
+        normal.setXYZ(i,n.x,n.y,n.z);
+      }
     }
   }
   for (let i=0;i<lenses.length;i++) {

@@ -1,10 +1,12 @@
 import { imageCanvas } from './photo.js';
 
 export const subjectMethodVersion = 'subject-mask-v1';
+export const glassesCleanupMethod = 'eyewear-cleanup-v2';
 
 export function subjectFor(project, asset) {
   const subject = asset && project.subjects?.[asset.id];
-  return subject?.sourceUrl === asset.url && subject.methodVersion === subjectMethodVersion && subject.url ? subject : null;
+  return subject && subject.sourceUrl===asset.url &&
+    [subjectMethodVersion,glassesCleanupMethod].includes(subject.methodVersion) && subject.url ? subject : null;
 }
 
 function checkedRegion(region = [0, 0, 1, 1]) {

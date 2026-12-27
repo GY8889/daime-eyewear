@@ -24,14 +24,11 @@ async function select(name){await page.getByRole('button',{name:/切换款式/})
 async function details(label){const item=page.locator('summary').filter({hasText:new RegExp('^'+label+'$')});if(!await item.evaluate(e=>e.parentElement.open))await item.click();}
 async function ready(){await page.locator('.model-viewer canvas').waitFor();await page.waitForFunction(()=>!document.querySelector('.model-viewer .model-fallback'));}
 async function upload(files){await page.locator('.materials input[type=file][multiple]').setInputFiles(files);await page.waitForFunction(()=>!document.querySelector('.upload-zone strong')?.textContent.includes('正在导入'));await saved();}
-async function pointer(canvas,x1,y1,x2=x1,y2=y1){await canvas.scrollIntoViewIfNeeded();const b=await canvas.boundingBox();await page.mouse.move(b.x+b.width*x1,b.y+b.height*y1);await page.mouse.down();await page.mouse.move(b.x+b.width*x2,b.y+b.height*y2,{steps:6});await page.mouse.up();}
-async function alpha(canvas,x,y){return canvas.evaluate((e,[x,y])=>e.getContext('2d').getImageData(x,y,1,1).data[3],[x,y]);}
 try{
  for(let n=0;n<80;n++){try{if((await fetch(origin+'/api/health')).ok)break;}catch{}if(server.exitCode!==null)throw Error(logs);await new Promise(r=>setTimeout(r,100));}
  browser=await chromium.launch({channel:'msedge',headless:true,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});context=await browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true});
  assert.equal((await context.request.post(origin+'/api/manage/login',{data:{id:'admin-main',password},headers:{Origin:origin}})).status(),200);
  page=await context.newPage();page.setDefaultTimeout(25000);page.on('pageerror',e=>errors.push(e.message));await page.goto(origin+'/workbench#workbench',{waitUntil:'networkidle'});await page.getByRole('button',{name:'保存草稿',exact:true}).waitFor();
- const simple=Buffer.from(await page.evaluate(()=>{const c=document.createElement('canvas');c.width=600;c.height=400;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,600,400);x.strokeStyle='#202020';x.lineWidth=14;for(const cx of[200,400]){x.beginPath();x.ellipse(cx,150,75,55,0,0,Math.PI*2);x.stroke();}x.beginPath();x.moveTo(275,145);x.lineTo(325,145);x.stroke();x.beginPath();x.moveTo(125,150);x.lineTo(70,240);x.moveTo(475,150);x.lineTo(530,240);x.stroke();x.fillStyle='#a87a35';x.fillRect(350,130,10,5);x.fillStyle='#999';x.fillRect(0,280,600,80);return c.toDataURL('image/png').split(',')[1];}),'base64');
  const square=Buffer.from(await page.evaluate(()=>{const c=document.createElement('canvas');c.width=160;c.height=120;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,160,120);x.fillStyle='#234';x.fillRect(35,25,90,70);return c.toDataURL('image/png').split(',')[1];}),'base64');
  if(phase==='all'||phase==='materials'){
   const target=await create('素材移动接收款');const own=await create('素材控件验收');
@@ -63,18 +60,29 @@ try{
   await page.screenshot({path:fileURLToPath(new URL('./photo-controls.png',evidence)),fullPage:false});reports.push('Photo UI passed all six common and four advanced sliders, all individual resets, apply, white balance, result-only and comparison, PNG download, preserved-original variant saving, restore and local automatic correction.');
  }
  if(phase==='all'||phase==='subject'){
-  const own=await create('主体工具验收');await upload([{name:'主体工具样例-front.png',mimeType:'image/png',buffer:simple}]);await page.locator('.step-nav button').nth(0).click();await page.locator('.subject-entry button').click();const dialog=page.getByRole('dialog',{name:'眼镜主体提取',exact:true});await dialog.waitFor();const canvas=dialog.locator('canvas');await page.waitForFunction(()=>{const c=document.querySelector('.subject-dialog canvas');return c?.width===600&&!document.querySelector('.subject-dialog [role=status]');});
-  assert.equal(await alpha(canvas,5,5),0);assert((await alpha(canvas,275,150))>200);assert.equal(await alpha(canvas,200,150),0);assert((await alpha(canvas,300,310))>200);
-  await pointer(canvas,.08,.16,.92,.66);assert.equal(await alpha(canvas,300,310),0);await dialog.getByRole('button',{name:'撤销',exact:true}).click();assert((await alpha(canvas,300,310))>200);await pointer(canvas,.08,.16,.92,.66);assert.equal(await alpha(canvas,300,310),0);
-  await dialog.getByRole('button',{name:'查看原图',exact:true}).click();assert.equal(await alpha(canvas,5,5),255);await dialog.getByRole('button',{name:'查看主体',exact:true}).click();assert.equal(await alpha(canvas,5,5),0);
-  await dialog.getByRole('button',{name:'擦除环境',exact:true}).click();await pointer(canvas,275/600,150/400);assert.equal(await alpha(canvas,275,150),0);
-  await dialog.getByRole('button',{name:'保留细节',exact:true}).click();await pointer(canvas,275/600,150/400);assert((await alpha(canvas,275,150))>200);await dialog.getByRole('button',{name:'撤销',exact:true}).click();assert.equal(await alpha(canvas,275,150),0);await dialog.getByRole('button',{name:'撤销',exact:true}).click();assert((await alpha(canvas,275,150))>200);
-  const strength=dialog.getByRole('slider').nth(0);await strength.focus();await strength.press('ArrowRight');await dialog.getByRole('button',{name:'重新自动去底',exact:true}).click();assert.equal(await alpha(canvas,300,310),0);
-  await dialog.getByRole('button',{name:'还原',exact:true}).click();assert.equal(await alpha(canvas,5,5),255);await dialog.getByRole('button',{name:'框选眼镜',exact:true}).click();await pointer(canvas,.08,.16,.92,.66);assert.equal(await alpha(canvas,300,310),0);
-  const brush=dialog.getByRole('slider').nth(1);await brush.focus();await brush.press('ArrowRight');assert.equal(await brush.inputValue(),'25');
-  await page.screenshot({path:fileURLToPath(new URL('./subject-all-tools.png',evidence)),fullPage:false});await dialog.getByRole('button',{name:'保存眼镜主体',exact:true}).click();await dialog.waitFor({state:'hidden'});await saved();const p=await project(own.id);const source=p.assets.find(a=>a.name==='主体工具样例-front.png');const subject=p.subjects[source.id];assert(subject.reviewed);assert.equal(subject.sourceUrl,source.url);assert.equal(subject.tolerance,29);assert(subject.bounds[1]+subject.bounds[3]<.7);assert.equal((await context.request.get(origin+subject.url)).status(),200);reports.push('Subject UI passed automatic background removal, ROI selection, erase/keep brushes, undo, restore, source/result view, strength and brush size controls, and reviewed transparent PNG saving with original source retained. Pixel assertions confirm clear surroundings/lenses and preserved frame, with baseplate excluded.');
- }
- if(phase==='all'||phase==='appearance'){
+  const own=await create('自动去除杂乱环境验收');
+  await upload([{name:'现场眼镜-front.jpg',mimeType:'image/jpeg',buffer:await readFile(path.join(projectRoot,'public/samples/dw5877/grid-original-06.jpg'))}]);
+  const original=page.locator('.photo-surface img.canvas-base');
+  await original.evaluate(image=>image.decode());
+  const url=await original.getAttribute('src');
+  assert.equal(await page.getByRole('button',{name:'提取眼镜主体'}).count(),0);
+  const clean=page.getByRole('button',{name:'去除杂乱环境',exact:true});
+  assert.equal(await clean.count(),1);
+  await clean.click();
+  await page.locator('.subject-display').waitFor();
+  await saved();
+  const p=await project(own.id), source=p.assets.find(a=>a.name==='现场眼镜-front.jpg'), subject=p.subjects[source.id];
+  assert.equal(subject.sourceUrl,source.url);
+  assert.equal(subject.originalUrl,source.url);
+  assert.notEqual(subject.url,source.url);
+  assert.equal((await context.request.get(origin+subject.url)).status(),200);
+  await page.getByRole('button',{name:'查看原图',exact:true}).click();
+  assert.equal(await original.getAttribute('src'),url);
+  await clean.click();
+  await page.locator('.subject-display').waitFor();
+  await page.screenshot({path:fileURLToPath(new URL('./subject-clean.png',evidence)),fullPage:false});
+  reports.push('Work canvas preserved the uploaded original, removed surroundings automatically with a single button, and reused the saved transparent result.');
+ } if(phase==='all'||phase==='appearance'){
   await select('板材太阳款');await page.locator('.step-nav button').nth(3).click();await ready();
   async function render(){await page.locator('.step-nav button').nth(4).click();await ready();await page.getByRole('button',{name:'保存渲染图',exact:true}).click();await page.locator('.render-gallery img').waitFor();await page.locator('.step-nav button').nth(3).click();await ready();await details('色材与透明度');}
   for(const [title,key,color]of[['镜框','frame','#b92f32'],['镜腿','temple','#2742b9'],['镜片','lens','#36b94b']]){await render();const input=page.getByLabel(title,{exact:true});await input.evaluate((element,color)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(element,color);element.dispatchEvent(new Event('input',{bubbles:true}));element.dispatchEvent(new Event('change',{bubbles:true}));},color);await ready();await saved();const p=(await workspace()).projects.find(p=>p.id==='sun');assert.equal(p.appearance[key],color);assert.equal(Object.keys(p.renders||{}).length,0);}
@@ -82,6 +90,6 @@ try{
   await render();await page.getByRole('checkbox',{name:'金属镜架材质',exact:true}).check();await ready();await saved();p=(await workspace()).projects.find(p=>p.id==='sun');assert.equal(p.appearance.metal,true);assert.equal(Object.keys(p.renders||{}).length,0);
   await render();await page.getByRole('button',{name:'还原原始材质',exact:true}).click();await ready();await saved();p=(await workspace()).projects.find(p=>p.id==='sun');assert.equal(p.appearance,null);assert.equal(Object.keys(p.renders||{}).length,0);await page.screenshot({path:fileURLToPath(new URL('./appearance-restored.png',evidence)),fullPage:false});reports.push('Real GLB UI passed separate frame/temple/lens colors, transparency, metal setting and original-material restore. Each operation was preceded by a saved render and invalidated that render, then rebuilt the visible WebGL model.');
  }
- assert.deepEqual(errors,[]);const result={status:'pass',phase,reports,errors,scope:'isolated local database and browser UI controls; real grid photo, authorized real GLB and simple mask fixture',cloudBusinessDataWrites:0};await writeFile(new URL('./result-'+phase+'.json',evidence),JSON.stringify(result,null,2));console.log(JSON.stringify(result,null,2));
+ assert.deepEqual(errors,[]);const result={status:'pass',phase,reports,errors,scope:'isolated local database and browser UI controls; real grid photo and authorized real GLB',cloudBusinessDataWrites:0};await writeFile(new URL('./result-'+phase+'.json',evidence),JSON.stringify(result,null,2));console.log(JSON.stringify(result,null,2));
 }catch(error){if(page)await page.screenshot({path:fileURLToPath(new URL('./failure-'+phase+'.png',evidence)),fullPage:true}).catch(()=>{});await writeFile(new URL('./result-'+phase+'.json',evidence),JSON.stringify({status:'failed',phase,reports,errors,error:error.stack||String(error),cloudBusinessDataWrites:0},null,2));console.error(error.stack||error);process.exitCode=1;}finally{await browser?.close();server.kill();}
 

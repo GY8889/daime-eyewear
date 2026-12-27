@@ -4,7 +4,8 @@
 
 - Windows，Node.js 24.16.0，Microsoft Edge 158。使用 Playwright 的 iPhone 13 竖屏设置（390 × 664 CSS 像素）、1280 × 850 桌面视口和独立浏览器会话。本地 HTTP 地址为 `127.0.0.1:8825`，使用独立 SQLite 测试目录。
 - MediaPipe Tasks Vision 1.2.3，CPU WebAssembly，人脸关键点预训练权重 `face_landmarker/float16/1`。页面按需加载，图片、视频帧和标点在浏览器处理。模型文件保存在 `public/vision`，3,758,596 字节，SHA-256 为 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`。 [模型来源](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) · [模型文档](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker)
-- 内置正面和第二角度示例取自 Pexels 774909 和 1239291，作为试戴演示素材。示例上传公开链接需要图像使用权确认。 [正面照片](https://www.pexels.com/photo/774909/) · [第二角度照片](https://www.pexels.com/photo/1239291/) · [素材许可](https://www.pexels.com/license/)
+- 内置正面和斜视示例取自 Pexels 774909 和 733872，试戴前原图中的模特均未佩戴眼镜。示例上传公开链接需要图像使用权确认。 [正面照片](https://www.pexels.com/photo/774909/) · [斜视照片](https://www.pexels.com/photo/733872/) · [素材许可](https://www.pexels.com/license/)
+- 已标定轴向的商品或工作台导出的照片模型可使用同一发布版本的 GLB 试戴。浏览器根据人脸关键点估计头部朝向和镜架位置，用脸部网格遮住位于脸后的镜腿。已用两款实际 GLB 和正面、斜视模特检查。WebGL 或模型不可用时使用同款透明正面图。照片和摄像头处理在当前页面内执行。斜视角度过大、头发遮挡和高反光会影响效果，尺寸仍需对应校验。
 - 镜架显示采用源资料正面抠图叠加。面部关键点定位、微调、正视角缩放和旋转已实现，斜视使用近似压缩，遮挡使用仅绘制前框的近似。未做实际镜腿贴合或鼻托深度测量。
 
 ## 可复现步骤

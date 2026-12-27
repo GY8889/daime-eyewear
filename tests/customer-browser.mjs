@@ -18,6 +18,7 @@ try {
   await quickPage.locator('.cu-product-card').filter({ hasText: '金属款' })
     .getByRole('button', { name: '立即试戴' }).click();
   await quickPage.getByRole('heading', { name: '试戴 金属款' }).waitFor();
+  await quickPage.getByText(/同款 3D 试戴/).waitFor({ timeout:30000 });
   await quickPage.locator('input[type=file]').setInputFiles('public/portraits/angle.jpg');
   await quickPage.getByText('已定位面部，可微调镜架', { exact: true }).waitFor({ timeout: 45000 });
   await quickPage.getByRole('button', { name: '加入候选试戴' }).click();
@@ -25,11 +26,24 @@ try {
   await quickPage.locator('.cu-product-card').filter({ hasText: '板材太阳款' })
     .getByRole('button', { name: '立即试戴' }).click();
   await quickPage.getByRole('heading', { name: '试戴 板材太阳款' }).waitFor();
+  await quickPage.getByText(/同款 3D 试戴/).waitFor({ timeout:30000 });
   await quickPage.getByText('已定位面部，可微调镜架', { exact: true }).waitFor({ timeout: 45000 });
   assert.equal(await quickPage.getByRole('button', { name: '上传照片' }).getAttribute('aria-pressed'), 'true');
   await quickPage.getByRole('button', { name: '候选试戴 1/5' }).waitFor();
   assert.deepEqual(quickWrites, []);
   await quickContext.close();
+  const fallbackContext = await browser.newContext({ ...devices['iPhone 13'] });
+  const fallbackPage = await fallbackContext.newPage();
+  let blockedModel = false;
+  await fallbackPage.route('**/samples/sun.glb', route => { blockedModel = true; return route.abort(); });
+  await fallbackPage.goto(base + '/p/sun-v1');
+  await fallbackPage.getByRole('button', {name:'开始试戴'}).click();
+  await fallbackPage.getByText('同款正面图试戴', {exact:true}).waitFor();
+  await fallbackPage.getByText('已定位面部，可微调镜架', {exact:true}).waitFor({timeout:35000});
+  assert.equal(blockedModel,true);
+  await fallbackPage.getByRole('button', {name:'加入候选试戴'}).click();
+  await fallbackPage.getByRole('button', {name:'候选试戴 1/5'}).waitFor();
+  await fallbackContext.close();
   const context = await browser.newContext({ ...devices['iPhone 13'], acceptDownloads: true });
   const page = await context.newPage();
   const consoleErrors = [];
@@ -71,6 +85,7 @@ try {
   await page.getByRole('button', { name: '添加试戴照' }).click();
   await page.getByRole('button', { name: '斜视示例' }).click();
   await page.getByText('已定位面部，可微调镜架', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByText(/同款 3D 试戴/).waitFor({ timeout:30000 });
   await page.getByRole('button', { name: '加入候选试戴' }).click();
   await page.getByRole('button', { name: '替换候选照片' }).click();
   await page.getByRole('button', { name: '候选试戴 5/5' }).click();

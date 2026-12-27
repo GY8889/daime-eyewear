@@ -25,6 +25,7 @@ export function fitScore(product, measurement) {
 }
 
 const visionInstances = new Map();
+let faceTriangles;
 export function getLandmarker(mode) {
   if (!visionInstances.has(mode)) {
     const task = Promise.all([
@@ -32,6 +33,14 @@ export function getLandmarker(mode) {
       import('@mediapipe/tasks-vision/vision_wasm_internal.js?url'),
       import('@mediapipe/tasks-vision/vision_wasm_internal.wasm?url'),
     ]).then(async ([{ FaceLandmarker }, loader, binary]) => {
+      faceTriangles ||= FaceLandmarker.FACE_LANDMARKS_TESSELATION
+        .reduce((triangles, edge, index, edges) => {
+          if (index % 3 === 0 && edges[index + 1]?.start === edge.end &&
+            edges[index + 2]?.start === edges[index + 1].end && edges[index + 2].end === edge.start) {
+            triangles.push(edge.start, edge.end, edges[index + 1].end);
+          }
+          return triangles;
+        }, []);
       const wasm = { wasmLoaderPath: loader.default, wasmBinaryPath: binary.default };
       return FaceLandmarker.createFromOptions(wasm, {
         baseOptions: { modelAssetPath: '/vision/face_landmarker.task', delegate: 'CPU' },
@@ -49,19 +58,23 @@ export function getLandmarker(mode) {
   return visionInstances.get(mode);
 }
 
+export const faceMeshTriangles = () => faceTriangles;
+
 export const pointDistance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export function faceGeometry(result, width, height) {
   const faces = result?.faceLandmarks;
   if (faces?.length !== 1) return null;
   const points = faces[0];
-  const p = i => ({ x: points[i].x * width, y: points[i].y * height });
+  const p = i => ({ x: points[i].x * width, y: points[i].y * height, z: -(points[i].z || 0) * width });
   const [leftEye, rightEye, nose, left, right, brow, forehead] = [33, 263, 1, 234, 454, 168, 10].map(p);
   const center = { x: (leftEye.x + rightEye.x) / 2, y: (leftEye.y + rightEye.y) / 2 };
   const eyeWidth = pointDistance(leftEye, rightEye);
   const roll = Math.atan2(rightEye.y - leftEye.y, rightEye.x - leftEye.x);
   const yaw = (nose.x - center.x) / Math.max(eyeWidth, 1);
-  return { center, eyeWidth, roll, yaw, endpoints: [left, right], brow, forehead };
+  const depth = points.length >= 468 && [33, 263, 168, 10, 152].every(index => Number.isFinite(points[index]?.z));
+  return { center, eyeWidth, roll, yaw, endpoints: [left, right], brow, forehead,
+    ...(depth ? { mesh: points, eyeCorners: [leftEye, rightEye], chin: p(152) } : {}) };
 }
 
 export function suggestCoin(canvas, face) {
@@ -179,7 +192,7 @@ function paintGlasses(ctx, product) {
   ctx.stroke();
 }
 
-export function paintTryOn(canvas, source, product, face, tuning, overlay) {
+export function paintTryOn(canvas, source, product, face, tuning, overlay, model = null) {
   const [width, height] = coverSize(source);
   if (width <= 0 || height <= 0) return null;
   if (canvas.width !== width || canvas.height !== height) {
@@ -188,6 +201,9 @@ export function paintTryOn(canvas, source, product, face, tuning, overlay) {
   }
   const ctx = canvas.getContext('2d');
   ctx.drawImage(source, 0, 0, width, height);
+  try {
+    if (model?.paint(ctx, width, height, face, tuning)) return [width, height];
+  } catch { /* Keep the matching 2D asset available on devices that release WebGL resources. */ }
   const showWidth = (face ? face.eyeWidth * 1.42 : width * 0.5) * tuning.scale;
   const centerX = face?.center.x ?? width * 0.5;
   const centerY = face?.center.y ?? height * 0.42;

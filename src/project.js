@@ -6,7 +6,7 @@ export const dimensionFields = [
   ['width', '镜框总外宽', '镜框外侧对应基准点的水平截距'],
   ['local', '侧视局部尺寸', '原图侧视铰链附近的竖向标注'],
 ];
-export const viewLabels = { angle: '45° 斜视', front: '正面', side: '侧面', left: '左侧', right: '右侧', top: '俯视', back: '背面', grid: '网格参考', detail: '局部', folded: '折叠', cad: '二维图纸', model: '3D 模型', source: '工程源文件' };
+export const viewLabels = { angle: '45° 斜视', front: '正面', side: '侧面', left: '左侧', right: '右侧', top: '俯视', back: '背面', unassigned:'未归类', grid: '网格参考', detail: '局部', folded: '折叠', cad: '二维图纸', model: '3D 模型', source: '工程源文件' };
 export const parts = { frame: '镜框', lens: '镜片', bridge: '中梁', temple: '镜腿', pad: '鼻托', hinge: '铰链', tip: '脚套', logo: '装饰 / Logo' };
 
 function asset(key, view, suffix = view, ext = 'webp', part = '') {

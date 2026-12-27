@@ -12,8 +12,9 @@ import {createPhotoModel,matchesPhotoModelSource,normalizePhotoContour,photoMode
 import PhotoProfileEditor from './PhotoProfileEditor.jsx';
 import PhotoModelCompare from './PhotoModelCompare.jsx';
 import {dw5877ProfileEvidence} from './dw5877-profile.js';
+import MultiViewBuild from './MultiViewBuild.jsx';
 
-const standardRenderViews=['front','angle','side','detail'];
+const standardRenderViews=['front','angle','side','back','top','detail'];
 const portraitOptions=[['front','模特 · 正面','/portraits/front.jpg'],['angle','模特 · 斜视','/portraits/angle.jpg']];
 
 const mainAdjust = [['warmth','色温',-60,60],['tint','色调',-50,50],['exposure','曝光',-55,55],['brightness','亮度',-70,70],['contrast','对比度',-65,65],['vibrance','自然饱和度',-75,75]];
@@ -91,7 +92,7 @@ export function PhotoPanel({project,image,update,toast,setAlign,setMode,showComp
       const name = (variantName||image.name.replace(/\.[^.]+$/,'')+'-修图')+'.png';
       if (!save) return download(blob,name);
       const result = await uploadFile(new File([blob],name,{type:'image/png'}));
-      update(p=>({assets:[...p.assets,{...image,id:makeId(),main:false,prior:image.url,originalUrl:null,url:result.url,name,size:blob.size}]}));
+      update(p=>({assets:[...p.assets,{...image,id:makeId(),main:false,prior:image.url,originalUrl:null,derivedFrom:image.id,url:result.url,name,size:blob.size}]}));
       toast('变体已存入素材库');
     } catch(error){toast(error.message);}
   }
@@ -121,7 +122,7 @@ export function PhotoPanel({project,image,update,toast,setAlign,setMode,showComp
   </>;
 }
 
-export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMode,setTraceMode,tracePoints,setTracePoints,selectAsset,viewer,ready,activeAssetId}) {
+export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMode,setTraceMode,tracePoints,setTracePoints,selectAsset,viewer,ready,activeAssetId,onUpload,autoBuild,onAutoBuild}) {
   const sources = photoModelSources(project);
   const preferredSource = () => sources.find(item=>item.id===activeAssetId && item.view==='front') || sources.find(item=>matchesPhotoModelSource(project.photoModelDraft,item)) || sources.find(item=>item.view==='front') || sources[0];
   const [sourceId,setSourceId] = useState(()=>preferredSource()?.id || '');
@@ -148,7 +149,6 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
   const localInput = useRef(null);
   const undo = project.replacementUndo;
   const appearance = project.appearance || {};
-  const reference = ['front','side','angle'].map(v=>project.assets.find(a=>a.kind==='image'&&a.view===v));
   const details = project.assets.filter(a=>a.part);
   const partAssets=details.filter(a=>a.kind==='model' && a.part==='tip');
   const canSwap=!!(project.parameters || project.modelMap?.meshNodes?.tipPositiveX?.length);
@@ -292,13 +292,34 @@ export function BuildingPanel({project,update,toast,setMode,setThreeView,traceMo
   }
   const selected = partsLibrary.find(p=>p.id===partChoice);
   const modelPhoto = sources.find(item=>matchesPhotoModelSource(project.modelProvenance,item));
+  function showMultiview(result) {
+    const image = sources.find(item=>item.id===result.modelProvenance.sourceId);
+    if (image) {
+      setSourceId(image.id);
+      selectAsset(image);
+    }
+    setParams(result.parameters);
+    setContourMode(result.photoModelDraft?.contourMode || 'subject');
+    setContourPoints(result.photoModelDraft?.contourPoints || []);
+    setEvidence(false);
+    setBuildError('');
+    setTraceMode(false);
+    setTracePoints([]);
+    update({ ...result, modelKind:'photo', model:null, modelMap:null, modelPreview:null, unit:'mm',
+      measured:{}, pointNotes:{}, renders:{}, renderSnapshots:{}, replacement:null, replacementUndo:null });
+    setMode('3d');
+    setThreeView('angle');
+    toast('多角度模型已生成');
+  }
   return <>
-    <div className="section-title">模型来源</div>
-    {project.assets.filter(a=>a.kind==='model' && !a.part).map(a=><button key={a.id} className="button light full in-panel" onClick={()=>selectAsset(a)}><Box size={15}/>{a.name}</button>)}
-    {ready && <p className="panel-note">场景范围 {ready.size.map(n=>n.toFixed(2)).join(' × ')} {project.modelMap || project.modelKind==='photo' ? 'mm / 已映射':'场景单位'}</p>}
+    <MultiViewBuild key={project.id} project={project} update={update} onModel={showMultiview} onUpload={onUpload} autoBuild={autoBuild} onAutoBuild={onAutoBuild}/>
     {modelPhoto && <button type="button" className="button light full" disabled={!ready} onClick={()=>setCompareModel(true)}>对照实拍与模型</button>}
     {compareModel && modelPhoto && <PhotoModelCompare photo={modelPhoto} project={project} viewer={viewer} close={()=>setCompareModel(false)}/>}
-    <details className="workspace-details" open={!project.model}><summary>照片轮廓生成</summary>
+    {project.assets.some(a=>a.kind==='model' && !a.part) && <details className="workspace-details"><summary>导入的 3D 模型</summary>
+      {project.assets.filter(a=>a.kind==='model' && !a.part).map(a=><button key={a.id} className="button light full in-panel" onClick={()=>selectAsset(a)}><Box size={15}/>{a.name}</button>)}
+    </details>}
+    <details className="workspace-details"><summary>高级 · 尺寸与轮廓复核</summary>
+      {ready && <p className="panel-note">场景范围 {ready.size.map(n=>n.toFixed(2)).join(' × ')} {project.modelMap || project.modelKind==='photo' ? 'mm / 已映射':'场景单位'}</p>}
       <label>建模正面照片<select value={photo?.id || ''} onChange={event=>{const item=sources.find(source=>source.id===event.target.value);setSourceId(event.target.value);if(item)selectAsset(item);}}>
         {!sources.length && <option value="">请先上传照片</option>}
         {sources.map(item=><option key={item.id} value={item.id}>{viewLabels[item.view] || '照片'} · {item.name}</option>)}

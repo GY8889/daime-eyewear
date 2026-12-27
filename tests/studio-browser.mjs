@@ -66,7 +66,6 @@ try {
   await picker.waitFor({state:'hidden'});
   assert.equal(await switchButton.evaluate(button=>button===document.activeElement),true);
   await switchProject('板材太阳款');
-  await page.getByRole('button',{name:'查看原图',exact:true}).first().click();
   await page.locator('.photo-surface img.canvas-base').evaluate(img=>img.decode());
   await page.screenshot({path:screenshots+'/workbench.png',fullPage:true});
   await page.getByRole('button',{name:'3D 模型',exact:true}).click();
@@ -130,6 +129,7 @@ try {
   await switchProject('金属款');
   await step('建模').click();
   await page.locator('.model-fallback').waitFor({state:'hidden',timeout:28000});
+  await page.getByText('高级 · 尺寸与轮廓复核',{exact:true}).click();
   await assertText('场景范围');
   await page.getByText('节点与配件',{exact:true}).click();
   if (await page.getByRole('button',{name:'撤销',exact:true}).isEnabled()) {
@@ -165,6 +165,7 @@ try {
   console.log('Studio passed real model part replacement, unit rejection, undo and export.');
   await switchProject('黑框照片参考');
   await step('建模').click();
+  await page.getByText('高级 · 尺寸与轮廓复核',{exact:true}).click();
   await page.getByText('确认当前输入尺寸用于近似生成',{exact:false}).click();
   await page.getByRole('button',{name:'生成可旋转模型'}).click();
   await page.locator('.model-fallback').waitFor({state:'hidden',timeout:25000});
