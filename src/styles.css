@@ -171,6 +171,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
 .canvas-tools button {border:0;background:transparent;color:#455746;border-radius:5px;display:grid;place-items:center;min-width:27px;height:25px;padding:2px 5px;font-size:15px}
 .canvas-tools button:hover {background:#e7efdf}
 .canvas-tools .zoom-value {font-size:10px;min-width:37px;font-family:Geist,Inter,sans-serif;font-weight:650}
+.canvas-tools .studio-preview-toggle {display:flex;gap:4px;padding:2px 7px;min-height:30px;font-size:11px;font-weight:650;white-space:nowrap}
+.canvas-tools .studio-preview-toggle[aria-pressed="true"] {background:#dcebd9;color:#295238}
 .canvas-note {position:absolute;z-index:4;top:46px;left:12px;border-radius:5px;background:#244033e8;color:white;padding:4px 7px;font-size:11px}
 .canvas-empty {z-index:2;width:100%;display:grid;justify-items:center;gap:11px;font-size:13px;color:#597255;text-align:center;padding:14px}
 .canvas-empty span {font-size:12px}

@@ -179,7 +179,8 @@ function profilePoints(record, view, templateLength) {
 }
 
 export function validPhotoEvidence(project, record) {
-  return Boolean(record && photoModelSources(project).some(asset => asset.id === record.assetId && asset.url === record.sourceUrl));
+  return Boolean(record && photoModelSources(project).some(asset => asset.id === record.assetId && asset.url === record.sourceUrl &&
+    (!record.originalUrl || record.originalUrl === (asset.originalUrl || asset.url))));
 }
 
 export function suggestPhotoModelDimensions(project, parameters, detected) {
@@ -221,7 +222,7 @@ export function createPhotoModel(project, source, parameters, contourMode, conto
   const minimum = numeric.lensWidth * 2 + numeric.bridge;
   if (numeric.outer < minimum) throw new Error('总外宽至少为两倍盒宽加镜片间距（' + minimum.toFixed(1) + ' mm），请核对这三个尺寸');
   if (numeric.rim >= Math.min(numeric.lensWidth, numeric.lensHeight) / 3) throw new Error('圈口宽度过大，请核对镜片尺寸和圈口宽度');
-  const samePhoto = record => record?.assetId===source.id && record.sourceUrl===source.url ? record : null;
+  const samePhoto = record => record?.assetId===source.id && validPhotoEvidence(project,record) ? record : null;
   const reviewed = samePhoto(evidence?.frontOutline);
   const leftManual = samePhoto(evidence?.leftLens);
   const rightManual = samePhoto(evidence?.rightLens);

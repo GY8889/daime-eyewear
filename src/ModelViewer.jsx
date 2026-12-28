@@ -7,6 +7,7 @@ import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {buildGlasses,generatedMeasurements} from './geometry.js';
 import {asBlob} from './photo.js';
+import {clearStudioMaterials,createStudioPreview,positionStudioPreview,prepareStudioMaterials,useStudioLook} from './studio-preview.js';
 
 const directions = {front:[0,0,1],back:[0,0,-1],angle:[.78,.34,1],side:[1,.04,.06],detail:[.82,.26,1],top:[.1,1,.01]};
 const defaultAngle = 'angle';
@@ -167,12 +168,12 @@ function configureModel(root, map, look, custom, associations, replacement) {
 
 const ModelViewer = forwardRef(function ModelViewer({
   src, poster, view=defaultAngle, background='#e8ecdf', parameters, appearance, replacement,
-  modelMap, resetSignal, onReady,
+  modelMap, resetSignal, onReady, studioPreview,
 },ref) {
   const host = useRef(null);
   const sceneRef = useRef(null);
-  const latest = useRef({view,onReady,background});
-  latest.current = {view,onReady,background};
+  const latest = useRef({view,onReady,background,studioPreview});
+  latest.current = {view,onReady,background,studioPreview};
   const [error,setError] = useState('');
   const [loading,setLoading] = useState(true);
 
@@ -185,17 +186,20 @@ const ModelViewer = forwardRef(function ModelViewer({
     renderer.outputColorSpace = T.SRGBColorSpace;
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.25;
+    renderer.shadowMap.type = T.PCFShadowMap;
     renderer.domElement.setAttribute('aria-label','可旋转眼镜模型');
     node.prepend(renderer.domElement);
 
     const scene = new T.Scene();
+    const lights = new T.Group();
     const ambient = new T.HemisphereLight('#ffffff','#667460',2.35);
-    scene.add(ambient);
+    lights.add(ambient);
     for (const [intensity, x,y,z] of [[3.2,.7,.95,1], [1.4,-.75,.34,.85],[2.0,.16,.65,-1]]) {
       const light = new T.DirectionalLight('#fff9ef',intensity);
       light.position.set(x,y,z);
-      scene.add(light);
+      lights.add(light);
     }
+    scene.add(lights);
     const pmrem = new T.PMREMGenerator(renderer);
     const environment = new RoomEnvironment();
     const texture = pmrem.fromScene(environment,.08);
@@ -205,7 +209,8 @@ const ModelViewer = forwardRef(function ModelViewer({
     const controls = new OrbitControls(camera,renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = .12;
-    const state = { scene, renderer, controls, camera, target:new T.Vector3(), scale:1, root:null };
+    const studio = latest.current.studioPreview===undefined ? null : createStudioPreview(scene);
+    const state = { scene, renderer, controls, camera, lights, studio, target:new T.Vector3(), scale:1, root:null };
     sceneRef.current = state;
     const observer = new ResizeObserver(() => {
       const w = node.clientWidth, h = node.clientHeight;
@@ -218,6 +223,7 @@ const ModelViewer = forwardRef(function ModelViewer({
     renderer.setAnimationLoop(() => {
       if (document.visibilityState === 'hidden') return;
       controls.update();
+      useStudioLook(state,Boolean(state.root && latest.current.studioPreview),latest.current.background!=='transparent');
       renderer.render(scene,camera);
     });
     const lost = e => { e.preventDefault(); setLoading(false); setError('3D 图形资源已释放，重新打开可重试。'); };
@@ -227,7 +233,13 @@ const ModelViewer = forwardRef(function ModelViewer({
       controls.dispose();
       renderer.setAnimationLoop(null);
       renderer.domElement.removeEventListener('webglcontextlost',lost);
+      clearStudioMaterials(state);
       disposeObject(state.root);
+      if (studio) {
+        studio.key.shadow.dispose();
+        studio.ground.geometry.dispose();
+        studio.ground.material.dispose();
+      }
       texture.dispose();
       pmrem.dispose();
       renderer.dispose();
@@ -245,6 +257,7 @@ const ModelViewer = forwardRef(function ModelViewer({
     setError('');
     setLoading(true);
     if (state.root) {
+      clearStudioMaterials(state);
       state.scene.remove(state.root);
       disposeObject(state.root);
       state.root = null;
@@ -266,6 +279,10 @@ const ModelViewer = forwardRef(function ModelViewer({
       const size = box.getSize(new T.Vector3());
       state.scale = Math.max(size.x,size.y,size.z,0.0001);
       state.target = box.getCenter(new T.Vector3());
+      if (state.studio) {
+        prepareStudioMaterials(state.studio,root,mesh=>modelPart(mesh,modelMap,associations),src,appearance);
+        positionStudioPreview(state.studio,box,state.target,state.scale);
+      }
       state.camera.near = state.scale/500;
       state.camera.far = state.scale*25;
       state.camera.updateProjectionMatrix();
@@ -306,6 +323,7 @@ const ModelViewer = forwardRef(function ModelViewer({
       const target = state.controls.target.clone();
       const bg = scene.background;
       try {
+        useStudioLook(state,false);
         renderer.setPixelRatio(1);
         renderer.setSize(1920,1280,false);
         camera.aspect = 1.5;
@@ -333,7 +351,10 @@ const ModelViewer = forwardRef(function ModelViewer({
       const retired=root.userData.retiredParts;
       delete root.userData.retiredParts;
       let object;
-      try {object=root.clone();} finally {if(retired) root.userData.retiredParts=retired;}
+      try {
+        useStudioLook(scene,false);
+        object=root.clone();
+      } finally {if(retired) root.userData.retiredParts=retired;}
       const scale = parameters ? .001 : (modelMap?.mmPerUnit || modelMap?.scaleMmPerUnit) ? .001 : 1;
       object.scale.multiplyScalar(scale);
       const result = await new GLTFExporter().parseAsync(object,{binary:true,onlyVisible:true});

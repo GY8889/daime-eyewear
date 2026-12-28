@@ -94,7 +94,7 @@ function TracingDialog({ asset, available, kind, side, record, onAsset, onClose,
       if (heightMm && !(Number(heightMm) >= .5 && Number(heightMm) <= 20)) throw new Error('镜腿高度须在 0.5–20 mm 之间。');
       if (tipPercent && !(Number(tipPercent) >= 50 && Number(tipPercent) <= 95)) throw new Error('脚套起点须在铰链至尾端的 50–95% 之间。');
       const evidence = {
-        ...previous, assetId: asset.id, sourceUrl: asset.url, points, ...size,
+        origin: 'manual', assetId: asset.id, sourceUrl: asset.url, originalUrl: asset.originalUrl || asset.url, points, ...size,
         ...(kind === 'top' && { inward }),
       };
       if (kind === 'side' && heightMm) evidence.heightMm = Number(heightMm);
