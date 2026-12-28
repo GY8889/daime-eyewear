@@ -135,7 +135,11 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
 .background-picker select {max-width:126px;border:0;background:transparent;color:#334a37;font:inherit;cursor:pointer}
 .background-picker i {width:12px;height:12px;border:1px solid #d7dfd0;border-radius:50%;box-shadow:inset 0 0 0 2px #ffffff80;flex:0 0 auto}
 .canvas-background-control {position:absolute;top:12px;right:12px;z-index:5;cursor:default}
-.background-picker.compact {min-height:32px;background:#fbfcf5f5}
+.background-picker.compact {position:relative;gap:4px;min-height:28px;padding:3px 6px;background:#fbfcf5f5}
+.background-picker.compact select {position:absolute;inset:0;width:100%;height:100%;max-width:none;opacity:0}
+.background-picker.compact:focus-within {outline:2px solid #638764;outline-offset:2px}
+.background-picker.compact:has(select:disabled) {opacity:.65}
+.photo-backdrop-layer {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .workbench-operation-fields label.background-picker {display:flex;justify-content:flex-start;margin:5px 0 8px;padding:5px 8px;min-height:34px;font-size:11px}
 .workbench-operation-fields .background-picker select {max-width:none;flex:1;margin:0;height:auto;border:0;background:transparent}
 .subject-canvas-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 11px 0}
@@ -171,8 +175,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
 .canvas-tools button {border:0;background:transparent;color:#455746;border-radius:5px;display:grid;place-items:center;min-width:27px;height:25px;padding:2px 5px;font-size:15px}
 .canvas-tools button:hover {background:#e7efdf}
 .canvas-tools .zoom-value {font-size:10px;min-width:37px;font-family:Geist,Inter,sans-serif;font-weight:650}
-.canvas-tools .studio-preview-toggle {display:flex;gap:4px;padding:2px 7px;min-height:30px;font-size:11px;font-weight:650;white-space:nowrap}
-.canvas-tools .studio-preview-toggle[aria-pressed="true"] {background:#dcebd9;color:#295238}
 .canvas-note {position:absolute;z-index:4;top:46px;left:12px;border-radius:5px;background:#244033e8;color:white;padding:4px 7px;font-size:11px}
 .canvas-empty {z-index:2;width:100%;display:grid;justify-items:center;gap:11px;font-size:13px;color:#597255;text-align:center;padding:14px}
 .canvas-empty span {font-size:12px}

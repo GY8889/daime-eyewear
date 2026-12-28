@@ -1,6 +1,6 @@
 import React, {useEffect,useRef,useState,lazy,Suspense} from 'react';
 import {Aperture, Archive, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, Box, Check, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, CloudUpload, Expand, Focus, Glasses, House, Image, Images, LayoutGrid, ListChecks, Menu, Plus, QrCode, RotateCcw, ScanLine, Sparkles, Store, Upload, X} from 'lucide-react';
-import {api, uploadFile, makeId} from './api.js';
+import {api, download, uploadFile, makeId} from './api.js';
 import {captureProjects,defaultProjects,dimensionFields,exampleDrawings,identifyFile,inspection,parts,timeText,viewLabels} from './project.js';
 import {BuildingPanel,CalibrationPanel,ModelMaterialPanel,PhotoPanel,PublishPanel,RenderPanel} from './Panels.jsx';
 import {editReference,pdfPage,referenceFor,ReferenceImage,ReferenceLayers} from './ReferenceLayers.jsx';
@@ -9,8 +9,9 @@ import {glassesCleanupMethod,subjectFor} from './subject-photo.js';
 import {extractGlassesPhoto} from './glasses-cleanup.js';
 import {multiviewPhotoSources,photoModelUsesAsset} from './photo-model.js';
 import ProjectPicker from './ProjectPicker.jsx';
-import BackgroundPicker from './BackgroundPicker.jsx';
-import {backgroundSelection,backgroundValue,recommendedBackground} from './backgrounds.js';
+import BackgroundPicker,{PhotoBackgroundPicker} from './BackgroundPicker.jsx';
+import {backgroundPresets,backgroundSelection,backgroundValue,recommendedBackground} from './backgrounds.js';
+import {composePhotoBackdrop,validateBackdrop} from './photo-backdrop.js';
 
 const ModelViewer = lazy(() => import('./ModelViewer.jsx'));
 const StoreAdmin = lazy(() => import('./StoreAdmin.jsx'));
@@ -77,11 +78,11 @@ export default function App() {
   const [materialsOpen,setMaterialsOpen] = useState(true);
   const [cleanPreview,setCleanPreview] = useState(null);
   const [cleanupPending,setCleanupPending] = useState(false);
+  const [photoBackdropPending,setPhotoBackdropPending] = useState(false);
   const cleanupContext = useRef(null);
   const [projectMenu,setProjectMenu] = useState(false);
   const [mode,setMode] = useState('photo');
   const [threeView,setThreeView] = useState('angle');
-  const [studioPreview,setStudioPreview] = useState(false);
   const [resetSignal,setReset] = useState(0);
   const [externalRetry,setExternalRetry] = useState(0);
   const [externalOpen,setExternalOpen] = useState(false);
@@ -225,7 +226,7 @@ export default function App() {
   const displayedImage = asset?.kind === 'image' ? asset : cover;
   const subject = displayedImage ? subjectFor(project,displayedImage) : null;
   const subjectEligible = (!asset || asset.kind==='image') && productPhoto(displayedImage);
-  cleanupContext.current = {storeId,projectId,sourceUrl:displayedImage?.url,mode,stage};
+  cleanupContext.current = {storeId,projectId,assetId:displayedImage?.id,sourceUrl:displayedImage?.url,originalUrl:displayedImage?.originalUrl || displayedImage?.url,mode,stage};
   const referenceSource = asset?.kind==='archive' ? null : asset?.kind==='pdf' ? asset : displayedImage;
   const photo = stage===1 && referenceSource?.kind==='image' ? project.photoEdits?.[referenceSource.id] : null;
   const shownPhoto = photo && ((photoPreview?.id===referenceSource.id && photoPreview.at===photo.at && photoPreview.url) || photo.preview);
@@ -238,7 +239,13 @@ export default function App() {
   const results = inspection(project);
   const okCount = results.filter(r=>r.ok).length;
   const cleanPhoto = subject?.methodVersion===glassesCleanupMethod ? subject : null;
-  const cleanVisible = Boolean(subjectEligible && cleanPhoto && cleanPreview===cleanPhoto.sourceUrl && !align && !pinMode && !traceMode && !showCompare && !showProcessed);
+  const storedBackdrop = project.photoBackgrounds?.[displayedImage?.id];
+  const photoBackdrop = storedBackdrop?.sourceUrl===displayedImage?.url && storedBackdrop?.originalUrl===(displayedImage?.originalUrl || displayedImage?.url) ? storedBackdrop : null;
+  const photoBackdropImage = photoBackdrop?.choice==='image' ? photoBackdrop.image?.url : null;
+  const photoBackdropColor = backgroundPresets.find(item=>item.id===photoBackdrop?.choice)?.color;
+  const photoBackdropSelected = stage===0 && Boolean(photoBackdropImage || photoBackdropColor);
+  const cleanVisible = Boolean(subjectEligible && cleanPhoto && (photoBackdropSelected || cleanPreview===cleanPhoto.sourceUrl) && !align && !pinMode && !traceMode && !showCompare && !showProcessed);
+  const photoBackdropVisible = mode==='photo' && cleanVisible && photoBackdropSelected;
   const activePicture = asset?.kind === 'pdf' ? pdf?.url : cleanVisible ? cleanPhoto.url : displayedImage?.url;
   const missing = required.filter(([key])=>!project.assets.some(a=>a.view===key || (key==='side'&&['left','right'].includes(a.view))));
   const sceneParams = project.modelKind==='photo' ? project.parameters : null;
@@ -320,7 +327,6 @@ export default function App() {
   function selectProject(p) {
     setProjectId(p.id);
     setReady(null);
-    setStudioPreview(false);
     setExternalOpen(false);
     setSelected(p.assets.find(a=>a.main)?.id || p.assets[0]?.id || '');
     setFilter('全部');
@@ -592,12 +598,19 @@ export default function App() {
     setCleanPreview(source);
   }
 
+  function restoreOriginalPhoto() {
+    if (photoBackdropSelected) {
+      update(p=>({photoBackgrounds:{...p.photoBackgrounds,[displayedImage.id]:{...photoBackdrop,choice:'original'}}}));
+    }
+    showCleanPhoto(null);
+  }
+
   async function cleanEnvironment() {
     if (cleanupPending || busy || !subjectEligible) return;
     const source = displayedImage;
     if (cleanPhoto) {
       showCleanPhoto(source.url);
-      return;
+      return true;
     }
     setCleanupPending(true);
     try {
@@ -607,19 +620,56 @@ export default function App() {
       const uploaded = await uploadFile(new File([blob],source.name.replace(/\.[^.]+$/,'')+'-纯净图.png',{type:'image/png'}));
       if (cleanupContext.current.storeId !== storeId) return;
       update(p=>{
-        if (!p.assets.some(item=>item.id===source.id && item.url===source.url)) return {};
+        if (!p.assets.some(item=>item.id===source.id && item.url===source.url && (item.originalUrl || item.url)===original)) return {};
         return {subjects:{...p.subjects,[source.id]:{
           sourceUrl:source.url,originalUrl:original,url:uploaded.url,bounds:result.bounds,
           imageWidth:result.imageWidth,imageHeight:result.imageHeight,methodVersion:result.methodVersion,createdAt:new Date().toISOString(),
         }}};
       });
       const current = cleanupContext.current;
-      if (current.projectId===projectId && current.sourceUrl===source.url && current.mode==='photo' && current.stage===stage) showCleanPhoto(source.url);
+      if (current.projectId===projectId && current.assetId===source.id && current.sourceUrl===source.url && current.originalUrl===original && current.mode==='photo' && current.stage===stage) showCleanPhoto(source.url);
       setToast('已生成纯净图，可随时返回原图');
+      return true;
     } catch(error) {
       setToast(error.message);
     } finally {
       setCleanupPending(false);
+    }
+  }
+
+  async function applyPhotoBackdrop(choice,file) {
+    if (choice==='original') { restoreOriginalPhoto(); return; }
+    if (photoBackdropPending || cleanupPending || busy || !subjectEligible) return;
+    const source=displayedImage;
+    const originalUrl=source.originalUrl || source.url;
+    const samePhoto=()=>{
+      const current=cleanupContext.current;
+      return current.projectId===projectId && current.storeId===storeId && current.assetId===source.id && current.sourceUrl===source.url && current.originalUrl===originalUrl && current.mode==='photo' && current.stage===0;
+    };
+    setPhotoBackdropPending(true);
+    try {
+      if (file) await validateBackdrop(file);
+      if (!samePhoto() || !(await cleanEnvironment()) || !samePhoto()) return;
+      const image=file ? {url:(await uploadFile(file)).url} : photoBackdrop?.image;
+      if (!samePhoto()) return;
+      update(p=>({photoBackgrounds:{...p.photoBackgrounds,[source.id]:{choice,sourceUrl:source.url,originalUrl,image}}}));
+      setToast('已更换照片背景');
+    } catch(error) {
+      setToast(error.message);
+    } finally {
+      setPhotoBackdropPending(false);
+    }
+  }
+
+  async function downloadPhotoBackdrop() {
+    setPhotoBackdropPending(true);
+    try {
+      const file=await composePhotoBackdrop(cleanPhoto.url,subjectFrame,{color:photoBackdropColor,image:photoBackdropImage});
+      download(file,displayedImage.name.replace(/\.[^.]+$/,'')+'-换底.png');
+    } catch {
+      setToast('合成图未能下载，请重试');
+    } finally {
+      setPhotoBackdropPending(false);
     }
   }
   const photoSurfaceStyle = {transform:'translate('+pan.x+'px,'+pan.y+'px) scale('+zoom/100+')'};
@@ -630,10 +680,13 @@ export default function App() {
   const canvas = <div className={'work-canvas '+(mode==='3d'&&!usePortrait?'canvas-three':'')+(traceMode||pinMode||measure?' canvas-picking':'')+(referenceLayers.length&&!splitReferences?' canvas-layered':'')} onClick={canvasClick} onPointerDown={e=>{
     if(mode==='photo'&&showCompare&&zoom>100&&!pinMode&&!traceMode){e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX-pan.x,y:e.clientY-pan.y};}
   }} onPointerMove={e=>{if(drag.current)setPan({x:e.clientX-drag.current.x,y:e.clientY-drag.current.y});}} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
-    <div className="canvas-corner-label"><span className="green-dot"/>{mode==='3d' && project.modelProvenance?.dimensionStatus==='pending'?'眼镜模型 · 比例待确认':usePortrait?'模特试戴预览':mode==='3d'?'3D 场景':align&&referenceLayers.length?(splitReferences?'分图对照':referenceLayers.length+' 层参考素材'):asset?.kind==='pdf'?'PDF 工程图':['cad','grid'].includes(asset?.view)?'工程参考':traceMode?'按顺序点选镜片开口':cleanVisible?'纯净图':showProcessed&&shownPhoto?'修图预览':'原图'}</div>
+    <div className="canvas-corner-label"><span className="green-dot"/>{mode==='3d' && project.modelProvenance?.dimensionStatus==='pending'?'眼镜模型 · 比例待确认':usePortrait?'模特试戴预览':mode==='3d'?'3D 场景':align&&referenceLayers.length?(splitReferences?'分图对照':referenceLayers.length+' 层参考素材'):asset?.kind==='pdf'?'PDF 工程图':['cad','grid'].includes(asset?.view)?'工程参考':traceMode?'按顺序点选镜片开口':photoBackdropVisible?'照片换底':cleanVisible?'纯净图':showProcessed&&shownPhoto?'修图预览':'原图'}</div>
     {mode==='3d' && hasLocalModel && !usePortrait && stage!==4 && <div className="canvas-background-control" onClick={event=>event.stopPropagation()}><BackgroundPicker {...backgroundPicker} compact/></div>}
+    {mode==='photo' && stage===0 && subjectEligible && <div className="canvas-background-control" onClick={event=>event.stopPropagation()}><PhotoBackgroundPicker choice={photoBackdrop?.choice || 'original'} image={photoBackdrop?.image} disabled={busy || cleanupPending || photoBackdropPending} onChange={applyPhotoBackdrop} onUpload={file=>applyPhotoBackdrop('image',file)}/></div>}
+    {photoBackdropVisible && (photoBackdropImage ? <img className="photo-backdrop-layer" src={photoBackdropImage} alt=""/>
+      : <div aria-hidden="true" className={'photo-backdrop-layer'+(photoBackdropColor==='transparent'?' checker-background':'')} style={photoBackdropColor==='transparent'?undefined:{backgroundColor:photoBackdropColor}}/>)}
     {mode==='3d' && externalViewer && <div className="external-model-viewer">{externalOpen?<iframe key={project.id+externalRetry} title={project.name+' 三维模型'} src={externalViewer.embedUrl || externalViewer.url} allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerPolicy="no-referrer"/>:<div className="external-model-intro"><img src={cover?.url} alt={project.name}/><strong>{project.name}</strong><p>来自二维码的三维分享，点击打开可旋转查看。</p><a className="button button-primary" href={externalViewer.url} target="_blank" rel="noreferrer">打开原 3D 分享 ↗</a><small>模型编辑与本地渲染需要该款原始 GLB。</small></div>}<div className="external-model-actions"><button className="button light" onClick={()=>{setExternalOpen(true);setExternalRetry(value=>value+1);}}>{externalOpen?'重新加载':'尝试站内预览'}</button><a className="button light" href={externalViewer.url} target="_blank" rel="noreferrer">打开原 3D 页面 ↗</a></div></div>}
-    {mode==='3d' && hasLocalModel && <div className={usePortrait?'portrait-model-source':'studio-model-source'}><Suspense fallback={<span className="canvas-empty">正在准备 3D…</span>}><ModelViewer key={project.id} ref={viewer} src={project.model} poster={subject?.url} background={sceneBackground} view={threeView} resetSignal={resetSignal} parameters={sceneParams} appearance={project.appearance} replacement={project.replacement} modelMap={project.modelMap} onReady={setReady} studioPreview={stage===0 && studioPreview}/></Suspense></div>}
+    {mode==='3d' && hasLocalModel && <div className={usePortrait?'portrait-model-source':'studio-model-source'}><Suspense fallback={<span className="canvas-empty">正在准备 3D…</span>}><ModelViewer key={project.id} ref={viewer} src={project.model} poster={subject?.url} background={sceneBackground} view={threeView} resetSignal={resetSignal} parameters={sceneParams} appearance={project.appearance} replacement={project.replacement} modelMap={project.modelMap} onReady={setReady} studioPreview={stage===0}/></Suspense></div>}
     {usePortrait ? <img className="studio-portrait" src={portrait} alt="选定模特的试戴渲染"/> : mode==='3d' ? null
       : asset?.kind==='archive' ? <div className="canvas-empty"><Archive size={38}/><strong>工程原文件已归档</strong><span>{stepAvailable&&/\.st(?:e)?p$/i.test(asset.name)?'可生成 STEP 的 GLB 预览。':'补交 PNG、PDF 或 GLB 后可在工作台查看。'}</span><div className="small-action-row"><a className="button" href={asset.url} download={asset.name}><ArrowDownToLine size={15}/>下载原件</a>{stepAvailable&&/\.st(?:e)?p$/i.test(asset.name)&&<button className="button button-primary" disabled={busy} onClick={e=>{e.stopPropagation();convertStep();}}><Box size={15}/>{busy?'转换中…':'转换预览'}</button>}</div></div>
       : showStagePhoto || asset?.kind==='pdf' ? <div className={'photo-surface '+(asset?.view==='cad'?' drawing-photo':'')} style={photoSurfaceStyle}>
@@ -657,7 +710,7 @@ export default function App() {
       {mode==='photo' && <><button disabled={zoom<=50} aria-label="缩小" onClick={()=>setZoom(n=>Math.max(50,n-25))}>−</button><button className="zoom-value" onClick={()=>{setZoom(100);setPan({x:0,y:0});}}>{zoom}%</button><button disabled={zoom>=225} aria-label="放大" onClick={()=>setZoom(n=>Math.min(225,n+25))}>+</button></>}
       <button title="复位视角" aria-label="复位视角" onClick={()=>{setZoom(100);setPan({x:0,y:0});setReset(n=>n+1);}}><RotateCcw size={15}/></button>
       <button title="放大查看" aria-label="放大查看" onClick={()=>setExpanded(n=>!n)}>{expanded?<X size={17}/>:<Expand size={16}/>}</button>
-      {mode==='3d' && hasLocalModel && stage===0 && <button type="button" className="studio-preview-toggle" aria-pressed={studioPreview} disabled={!ready} title="试用透光材质与棚拍灯光，仅用于画布预览" onClick={()=>setStudioPreview(value=>!value)}><Aperture size={14}/>棚拍预览</button>}
+      {photoBackdropVisible && <button type="button" title="下载换底 PNG" aria-label="下载换底 PNG" disabled={photoBackdropPending} onClick={downloadPhotoBackdrop}><ArrowDownToLine size={15}/></button>}
     </div>}
   </div>;
 
@@ -754,8 +807,8 @@ export default function App() {
             </div>}
           </header>
           {mode==='photo' && subjectEligible && <div className="subject-canvas-actions">
-            <button type="button" className="button light" onClick={cleanEnvironment} disabled={cleanupPending || busy} aria-pressed={cleanVisible} title="从原图自动分离眼镜与背景"><Sparkles size={15}/>{cleanupPending?'正在去背…':'智能去背'}</button>
-            {(cleanVisible || (shownPhoto && showProcessed)) && <button type="button" className="button light" onClick={()=>showCleanPhoto(null)}>查看原图</button>}
+            <button type="button" className="button light" onClick={cleanEnvironment} disabled={cleanupPending || photoBackdropPending || busy} aria-pressed={cleanVisible} title="从原图自动分离眼镜与背景"><Sparkles size={15}/>{cleanupPending?'正在去背…':'智能去背'}</button>
+            {(cleanVisible || (shownPhoto && showProcessed)) && <button type="button" className="button light" disabled={photoBackdropPending} onClick={restoreOriginalPhoto}>查看原图</button>}
           </div>}
           {expanded ? <div className="modal-backdrop" onClick={()=>setExpanded(false)}><section className="dialog expanded" onClick={e=>e.stopPropagation()}>{canvas}</section></div> : canvas}
           {showCompare && shownPhoto && !align && <div className="compare-slider"><small>原图</small><input type="range" min="0" max="100" value={compare} onChange={e=>setCompare(+e.target.value)} aria-label="原图与修图对比比例"/><small>处理结果</small></div>}
