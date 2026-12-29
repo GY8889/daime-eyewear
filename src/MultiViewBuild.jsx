@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Box, Camera, Check, CircleAlert } from 'lucide-react';
 import { viewLabels } from './project.js';
 import { multiviewPhotoSources, photoModelSources } from './photo-model.js';
+import { photoViewForAnalysis } from './photo-views.js';
 import './multi-view-build.css';
 
 const views = [
@@ -15,7 +16,7 @@ const assignable = ['unassigned','front','back','left','right','side','angle','t
 const usages = { geometry:'几何', outline:'轮廓', scale:'比例', material:'色材', appearance:'外观', check:'核对', rejected:'未采用' };
 
 function modelSourceKey(assets) {
-  return JSON.stringify(assets.map(({id,url,view,part})=>[id,url,view,part]));
+  return JSON.stringify(assets.map(({id,url,originalUrl,view,part,viewConfirmed})=>[id,url,originalUrl,view,part,viewConfirmed]));
 }
 
 export default function MultiViewBuild({ project, update, onModel, onUpload, autoBuild, onAutoBuild }) {
@@ -78,14 +79,14 @@ export default function MultiViewBuild({ project, update, onModel, onUpload, aut
   const details = project.modelProvenance?.quality?.detailApproximation;
   const automatic = new Map(drift ? [] : used.filter(item=>item.inferredView && item.uses?.length)
     .map(item=>[item.assetId,item.inferredView]));
-  const viewFor = photo => automatic.get(photo.id) || photo.view;
+  const viewFor = photo => automatic.get(photo.id) || photoViewForAnalysis(photo);
   const unassigned = photos.filter(photo=>!viewFor(photo) || ['detail','other','unassigned'].includes(viewFor(photo))).length;
   const current = Boolean(project.parameters && used.length);
   const missing = views.filter(view=>!photos.some(photo=>view.matches.includes(viewFor(photo))));
   const assign = (id,view) => {
     setError('');
     update(previous=>({
-      assets:previous.assets.map(photo=>photo.id===id ? {...photo,view} : photo),
+      assets:previous.assets.map(photo=>photo.id===id ? {...photo,view,viewConfirmed:true} : photo),
       ...(previous.modelKind==='photo' && previous.modelProvenance ? {
         modelProvenance:{...previous.modelProvenance,dimensionStatus:'pending',sourceChanged:true},
         renders:{},renderSnapshots:{},measured:{},pointNotes:{},
@@ -130,10 +131,10 @@ export default function MultiViewBuild({ project, update, onModel, onUpload, aut
       {originals.map(photo=><label className="multiview-photo" key={photo.id}>
         <img src={photo.url} alt="" loading="lazy"/>
         <span>{photo.name}</span>
-        <select aria-label={photo.name+'的照片角度'} disabled={Boolean(phase)} value={assignable.includes(photo.view) ? photo.view : 'unassigned'}
+        <select aria-label={photo.name+'的照片角度'} disabled={Boolean(phase)} value={assignable.includes(photoViewForAnalysis(photo)) ? photoViewForAnalysis(photo) : 'unassigned'}
           onChange={event=>assign(photo.id,event.target.value)}>
           {assignable.map(view=><option value={view} key={view}>
-            {view===(photo.view || 'unassigned') && automatic.has(photo.id) ? '自动 · '+viewLabels[automatic.get(photo.id)] : viewLabels[view] || '未归类'}
+            {view===photoViewForAnalysis(photo) && automatic.has(photo.id) ? '自动 · '+viewLabels[automatic.get(photo.id)] : viewLabels[view] || '未归类'}
           </option>)}
         </select>
       </label>)}

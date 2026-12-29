@@ -144,7 +144,7 @@ try {
   await phone.getByLabel('款式名称').fill('自有多角度原图');
   await phone.getByRole('button',{name:'创建草稿',exact:true}).click();
   const images=[
-    ['DSC_11.jpg','03'],['DSC_12.jpg','06'],['DSC_13.jpg','07'],
+    ['DSC_11.jpg','03'],['frame-01845b4b73a918ce.jpg','06'],['DSC_13.jpg','07'],
     ['眼镜-背面.jpg','02'],['眼镜-45度.jpg','04'],
   ];
   await phone.locator('.materials input[type=file][multiple]').setInputFiles(await Promise.all(images.map(async ([name,number])=>({
@@ -161,7 +161,7 @@ try {
   assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   const uploaded=await activeProject(phone);
   const chosen=uploaded.modelProvenance.views.find(item=>item.assetId===uploaded.modelProvenance.sourceId);
-  assert.equal(chosen.name,'DSC_12.jpg');
+  assert.equal(chosen.name,'frame-01845b4b73a918ce.jpg');
   assert.equal(chosen.inferredView,'front');
   assert.ok(uploaded.modelProvenance.views.some(item=>item.name==='DSC_13.jpg' && item.inferredView==='top'));
   assert.equal(Object.keys(uploaded.subjects || {}).length,0,'Model must not require manual cleanup or a prior derivative');

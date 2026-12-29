@@ -8,6 +8,7 @@ import {asBlob,enhance} from './photo.js';
 import {glassesCleanupMethod,subjectFor} from './subject-photo.js';
 import {extractGlassesPhoto} from './glasses-cleanup.js';
 import {multiviewPhotoSources,photoModelUsesAsset} from './photo-model.js';
+import {inferredPhotoView,photoViewForAnalysis} from './photo-views.js';
 import ProjectPicker from './ProjectPicker.jsx';
 import BackgroundPicker,{PhotoBackgroundPicker} from './BackgroundPicker.jsx';
 import {backgroundPresets,backgroundSelection,backgroundValue,recommendedBackground} from './backgrounds.js';
@@ -32,22 +33,6 @@ const inputAccept = '.jpg,.jpeg,.png,.webp,.pdf,.glb,.gltf,.bin,.dwg,.cdr,.step,
 const fitText = { '素材': '素材编辑', '修图': '修图与对齐', '建模': '建模与补件', '校验': '尺寸与测点', '渲染': '渲染出图', '发布': '确认与发布' };
 const photoViewLabels = {unassigned:'待识别',...viewLabels};
 const productPhoto = asset => asset?.kind==='image' && !asset.referenceOnly && !['cad','grid'].includes(asset.view) && !asset.id?.startsWith('retouch-');
-
-function inferredPhotoView(name) {
-  const stem = name.replace(/\.[^.]+$/, '').normalize('NFKC');
-  if (/图纸|工程图|\bcad\b/i.test(stem)) return 'cad';
-  if (/网格参考|底盘参考|校准板/i.test(stem)) return 'grid';
-  if (/局部|细节|特写|detail|close[ -_]?up/i.test(stem)) return 'detail';
-  if (/折叠|folded/i.test(stem)) return 'folded';
-  if (/45[°度]?|斜视|斜侧|斜面|perspective|angle|oblique/i.test(stem)) return 'angle';
-  if (/俯视|俯拍|顶视|overhead|(?:^|[-_ ])top(?:$|[-_ 0-9])/i.test(stem)) return 'top';
-  if (/左侧|左面|^left$|left[-_ ]?side/i.test(stem)) return 'left';
-  if (/右侧|右面|^right$|right[-_ ]?side/i.test(stem)) return 'right';
-  if (/背面|后视|后面|背视|front[-_ ]?back|(?:^|[-_ ])(?:back|rear)(?:$|[-_ 0-9])/i.test(stem)) return 'back';
-  if (/正面|正视|前视|front/i.test(stem)) return 'front';
-  if (/侧面|侧视|side|profile/i.test(stem)) return 'side';
-  return 'unassigned';
-}
 
 function stalePhotoModel(project, assetId) {
   if (!photoModelUsesAsset(project.modelProvenance,assetId)) return {};
@@ -392,8 +377,13 @@ export default function App() {
     setReady(null);
     setTraceMode(false);
     setTracePoints([]);
-    update({...result,modelKind:'photo',model:null,modelMap:null,modelPreview:null,unit:'mm',
-      measured:{},pointNotes:{},renders:{},renderSnapshots:{},replacement:null,replacementUndo:null});
+    update(p=>({...result,assets:p.assets.map(asset=>{
+      const labeledView=photoViewForAnalysis(asset);
+      if (asset.view!=='angle' || labeledView==='angle') return asset;
+      const evidence=result.modelProvenance.views.find(view=>view.assetId===asset.id);
+      return {...asset,view:evidence?.inferredView || labeledView};
+    }),modelKind:'photo',model:null,modelMap:null,modelPreview:null,unit:'mm',
+      measured:{},pointNotes:{},renders:{},renderSnapshots:{},replacement:null,replacementUndo:null}));
     setMode('3d');
     setThreeView('angle');
     setToast('多角度模型已生成');
@@ -489,7 +479,8 @@ export default function App() {
           const old = replacementId && project.assets.find(a=>a.id===replacementId);
           const inferred = inferredPhotoView(file.name);
           const view = type.kind==='model' ? 'model' : type.kind==='archive' ? 'source' : type.kind==='pdf' ? 'cad' : inferred;
-          const next = {id:makeId(),name:upload.name || file.name,url:upload.url,size:upload.size || file.size,kind:type.kind,view:old?.view || view,part:old?.part || '',color:old?.color || project.color,main:!!old?.main,prior:old?.url || null};
+          const retainedView = old?.kind===type.kind ? photoViewForAnalysis(old) : undefined;
+          const next = {id:makeId(),name:upload.name || file.name,url:upload.url,size:upload.size || file.size,kind:type.kind,view:retainedView || view,viewConfirmed:old?.viewConfirmed,part:old?.part || '',color:old?.color || project.color,main:!!old?.main,prior:old?.url || null};
           if (type.kind==='image') next.originalUrl = upload.url;
           if(type.ext==='gltf') { next.bundled = true; next.prior = (await uploadFile(raw)).url; }
           added.push(next);
@@ -840,7 +831,7 @@ export default function App() {
                 <div className="form-grid">
                   <label>所属款式<input value={project.name} onChange={e=>update({name:e.target.value})}/></label>
                   <label>颜色<input value={asset.color || project.color} onChange={e=>patchAsset({color:e.target.value})}/></label>
-                  <label>视角<select value={asset.view} onChange={e=>patchAsset({view:e.target.value})}>{Object.entries(photoViewLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+                  <label>视角<select value={asset.view} onChange={e=>patchAsset({view:e.target.value,viewConfirmed:true})}>{Object.entries(photoViewLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
                   <label>归属部件<select value={asset.part||''} onChange={e=>patchAsset({part:e.target.value})}><option value="">整副眼镜</option>{Object.entries(parts).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
                   {asset.kind==='pdf' && <label>页码<input type="number" min="1" max={pdf?.pages || 1} value={asset.page || 1} onChange={e=>patchAsset({page:+e.target.value})}/></label>}
                   {['archive','model','pdf'].includes(asset.kind) && <label>资料版次<input placeholder="例如 A01" value={asset.revision||''} onChange={e=>patchAsset({revision:e.target.value})}/></label>}

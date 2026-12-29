@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import {analyzeTempleView} from '../src/photo-view-tracking.js';
 import {multiviewPhotoSources} from '../src/photo-model.js';
+import {inferredPhotoView,photoViewForAnalysis} from '../src/photo-views.js';
+
+const chatFilename='01845b4b73a918ce.jpg';
+assert.equal(inferredPhotoView(chatFilename),'unassigned');
+assert.equal(inferredPhotoView('DSC_01453.jpg'),'unassigned');
+assert.equal(inferredPhotoView('眼镜45度.jpg'),'angle');
+assert.equal(inferredPhotoView('img-45.jpg'),'angle');
+assert.equal(photoViewForAnalysis({name:chatFilename,view:'angle'}),'unassigned');
+assert.equal(photoViewForAnalysis({name:chatFilename,view:'angle',viewConfirmed:true}),'angle');
 
 function drawing(width = 360, height = 300, shade = [226,224,221]) {
   const data=new Uint8ClampedArray(width*height*4);

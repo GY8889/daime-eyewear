@@ -3,6 +3,7 @@ import {detectLensContourFromPixels} from './lens-contour.js';
 import {createPhotoModel,multiviewPhotoSources,photoModelDefaults,suggestPhotoModelDimensions,validPhotoEvidence} from './photo-model.js';
 import {analyzeTempleView} from './photo-view-tracking.js';
 import {frontDetailHint,photoModelDetails} from './photo-model-details.js';
+import {photoViewForAnalysis} from './photo-views.js';
 
 const frontViews=new Set(['front','unassigned','detail','']);
 const sideViews=new Set(['left','right','side']);
@@ -209,7 +210,7 @@ function mergeEvidence(current, view, entry, dimensions) {
 
 export async function buildMultiviewPreview(project, { frontId, onProgress, parameters, signal } = {}) {
   const assets=multiviewPhotoSources(project)
-    .sort((a,b)=>Number(b.id===frontId)-Number(a.id===frontId) || reviewOrder[a.view || '']-reviewOrder[b.view || '']);
+    .sort((a,b)=>Number(b.id===frontId)-Number(a.id===frontId) || reviewOrder[photoViewForAnalysis(a)]-reviewOrder[photoViewForAnalysis(b)]);
   if(!assets.length) throw new Error('请上传同一副眼镜的原图，至少包含清晰正面照');
   const views=assets.map(asset=>({assetId:asset.id,sourceUrl:asset.url,originalUrl:asset.originalUrl || asset.url,
     view:asset.view || 'unassigned',name:asset.name,uses:[],note:''}));
@@ -220,7 +221,7 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
   const frontal=[], rears=[], angles=[], sideCandidates={Left:[],Right:[]}, overheads=[], retryFronts=[];
   const seen=new Set();
   for(let index=0;index<Math.min(assets.length,maxPhotos);index++) {
-    const asset=assets[index], report=views[index], type=asset.view || '';
+    const asset=assets[index], report=views[index], type=asset.id===frontId ? 'front' : photoViewForAnalysis(asset);
     stillHere(signal);
     onProgress?.({done:index,total:Math.min(assets.length,maxPhotos),name:asset.name});
     await new Promise(resolve=>setTimeout(resolve,0));
@@ -300,10 +301,10 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
   onProgress?.({done:Math.min(assets.length,maxPhotos),total:Math.min(assets.length,maxPhotos),name:''});
   const best=frontId ? frontal.find(item=>item.asset.id===frontId) : frontal.sort((a,b)=>
     Number(hasFaceCorrection(b.asset))-Number(hasFaceCorrection(a.asset)) || b.score-a.score)[0];
-  if(!best) throw new Error('本批没有识别到完整正面镜框。请补拍双镜片完整可见的正面照，再生成 3D');
+  if(!best) throw new Error('没能识别到两侧镜片开口。请在「核对照片角度」确认正面照；轮廓被遮挡或不清楚时再补拍。');
   best.report.inferredView=best.asset.view==='front' ? undefined : 'front';
   best.report.uses.push('左右镜片开口','镜框比例');
-  best.report.note=best.detected.rotation ? '已校正拍摄时的画面倾斜' : '';
+  best.report.note=best.detected.rotation ? '已校正拍摄时的画面倾斜' : best.asset.view==='angle' ? '根据双侧镜片轮廓重新识别为正面' : '';
   const reviewed=frontCorrections(evidence,best.asset,best.detected);
   const manualLens=Boolean(reviewed.leftLens || reviewed.rightLens);
   let detected=best.detected;
