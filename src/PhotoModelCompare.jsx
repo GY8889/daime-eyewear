@@ -21,12 +21,13 @@ export default function PhotoModelCompare({photo, project, viewer, close}) {
   const tagged = (id, fallback) => project.assets.find(item=>item.id===id && item.kind==='image') ||
     project.assets.find(item=>fallback.includes(item.view) && item.kind==='image' && !item.referenceOnly);
   const sources = project.modelProvenance?.profileSources;
+  const directSide = side => sources?.[side]?.side?.projection==='oblique' ? undefined : sources?.[side]?.side?.assetId;
   const analyzedPhoto = view => project.modelProvenance?.views?.find(item=>(item.inferredView || item.view)===view && item.uses?.length)?.assetId;
   const photos = {
     front:photo,
     back:tagged(analyzedPhoto('back'),['back']),
-    side:tagged(sources?.Right?.side?.assetId || analyzedPhoto('side'),['right','side']),
-    left:tagged(sources?.Left?.side?.assetId,['left']),
+    side:tagged(directSide('Right') || analyzedPhoto('side'),['right','side']),
+    left:tagged(directSide('Left'),['left']),
     angle:tagged(analyzedPhoto('angle'),['angle']),
     top:tagged(sources?.Right?.top?.assetId || sources?.Left?.top?.assetId,['top']),
   };

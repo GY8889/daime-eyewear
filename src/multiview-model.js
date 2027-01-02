@@ -1,7 +1,7 @@
 import {loadImage} from './photo.js';
-import {detectLensContourFromPixels} from './lens-contour.js';
+import {detectLensContourFromPixels,refineDarkEndpieces} from './lens-contour.js';
 import {createPhotoModel,multiviewPhotoSources,photoModelDefaults,suggestPhotoModelDimensions,validPhotoEvidence} from './photo-model.js';
-import {analyzeTempleView} from './photo-view-tracking.js';
+import {analyzeObliqueTemple,analyzeTempleView} from './photo-view-tracking.js';
 import {frontDetailHint,photoModelDetails} from './photo-model-details.js';
 import {photoViewForAnalysis} from './photo-views.js';
 
@@ -132,14 +132,17 @@ function lensAppearance(raster, detection, rim) {
     opacity:surface.every(value=>value<105) ? .76 : .62 };
 }
 
-function buildLook(base, colors, side, top, tint) {
+function buildLook(base, colors, side, top, tint, oblique) {
   const matching=colors.filter(item=>agreement(base,item.color));
   const blend=Math.min(.42,matching.length*.14);
   const rgb=[0,1,2].map(channel=>matching.length ? average(base[channel],middle(matching.map(item=>item.color[channel])),blend) : base[channel]);
   const adjustment=brightness(rgb)>178 ? .74 : .56;
   const appearance={frame:colorHex(rgb,adjustment),lens:'#e0dfdc',opacity:.10,...tint};
-  if(top?.shaft || side?.shaft) appearance.temple=colorHex(top?.shaft || side.shaft,.50);
-  if(side?.tip) appearance.tip=colorHex(side.tip,.60);
+  const shaft=oblique?.shaft || top?.shaft || side?.shaft;
+  const tip=top?.tip || side?.tip;
+  if(shaft) appearance.temple=colorHex(shaft,oblique?.shaft ? .78 : .50);
+  if(oblique?.shaft && shaft[0]>shaft[2]+27 && brightness(shaft)>86) appearance.templeMetal=true;
+  if(tip) appearance.tip=colorHex(tip,.63);
   return appearance;
 }
 
@@ -159,6 +162,36 @@ function residualRoll(detected) {
   const dx=(right[0]+right[2]-left[0]-left[2])*detected.imageWidth;
   const dy=(right[1]+right[3]-left[1]-left[3])*detected.imageHeight;
   return -Math.atan2(dy,dx)*180/Math.PI;
+}
+
+function sameProjectedContour(first, second, width, height, limit) {
+  const pixels = points=>points.map(([x,y])=>[x*width,y*height]);
+  const a=pixels(first),b=pixels(second);
+  for (const [source,target] of [[a,b],[b,a]]) {
+    const distances=source.map(point=>nearestSegment(point,target).error).sort((x,y)=>x-y);
+    if (distances[Math.floor(distances.length*.90)]>limit) return false;
+  }
+  return true;
+}
+
+async function refineFront(entry, signal) {
+  const coarse=entry.detected;
+  const image=await loadImage(entry.asset.originalUrl || entry.asset.url);
+  stillHere(signal);
+  if (Math.max(image.naturalWidth,image.naturalHeight)<=Math.max(coarse.imageWidth,coarse.imageHeight)*1.2) return null;
+  const raster=pixelsFor(image,1024,coarse.rotation);
+  try {
+    const fine=detectLensContourFromPixels(raster);
+    const width=coarse.imageWidth,height=coarse.imageHeight;
+    const [, , span]=coarse.pairedBounds;
+    const limit=Math.max(2.1,span*width*.018);
+    if (!fine.lensContours.every((lens,index)=>sameProjectedContour(lens,coarse.lensContours[index],width,height,limit))) return null;
+    if (coarse.outerContour && (!fine.outerContour || !sameProjectedContour(coarse.outerContour,fine.outerContour,width,height,limit*1.4))) return null;
+    const extended=refineDarkEndpieces(raster,fine,entry.rim);
+    return {...fine,rotation:coarse.rotation,...(extended && {outerContour:extended,endpiecesRefined:true})};
+  } catch {
+    return null;
+  }
 }
 
 function stillHere(signal) {
@@ -208,6 +241,39 @@ function mergeEvidence(current, view, entry, dimensions) {
   return applied;
 }
 
+async function recoverObliqueBend(angles,evidence,signal) {
+  const needed=['Left','Right'].filter(side=>evidence.profiles[side]?.top && !evidence.profiles[side]?.side);
+  if (!needed.length) return [];
+  const estimated=[];
+  for (const entry of angles.slice(0,6)) {
+    stillHere(signal);
+    try {
+      const image=await loadImage(entry.asset.originalUrl || entry.asset.url);
+      stillHere(signal);
+      const main=analyzeObliqueTemple(pixelsFor(image,640),entry.detected.lensContours);
+      if (!main || !needed.includes(main.side)) continue;
+      const check=analyzeObliqueTemple(pixelsFor(image,420),entry.detected.lensContours);
+      if (!check || check.side!==main.side || Math.abs(main.drop-check.drop)>.13) continue;
+      estimated.push({entry,...main,drop:(main.drop+check.drop)/2});
+    } catch(error) {
+      if (error.name==='AbortError') throw error;
+    }
+  }
+  const used=[];
+  for (const side of needed) {
+    const candidates=estimated.filter(item=>item.side===side).sort((a,b)=>b.score-a.score);
+    if (!candidates.length || candidates.some(item=>Math.abs(item.drop-candidates[0].drop)>.18)) continue;
+    const best=candidates[0];
+    const {asset,report}=best.entry;
+    evidence.profiles[side].side={origin:'oblique',assetId:asset.id,sourceUrl:asset.url,
+      originalUrl:asset.originalUrl || asset.url,dropToLensHeight:middle(candidates.map(item=>item.drop))};
+    report.uses.push((side==='Right'?'右':'左')+'镜腿尾端下弯 · 斜视估算');
+    report.note='与俯视镜腿路径合用，侧面高度仍需侧照或实测复核';
+    used.push(best);
+  }
+  return used;
+}
+
 export async function buildMultiviewPreview(project, { frontId, onProgress, parameters, signal } = {}) {
   const assets=multiviewPhotoSources(project)
     .sort((a,b)=>Number(b.id===frontId)-Number(a.id===frontId) || reviewOrder[photoViewForAnalysis(a)]-reviewOrder[photoViewForAnalysis(b)]);
@@ -254,6 +320,18 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
           } else {
             report.note=error.message;
             if ((asset.id===frontId || unknown || type==='front') && !error.message.includes('多组')) retryFronts.push({asset,report,url});
+            if (asset.id!==frontId && (type==='' || type==='unassigned') && !error.message.includes('多组')) {
+              try {
+                const angled=detectLensContourFromPixels(raster,{oblique:true});
+                const skew=maxRelativeSkew(angled);
+                if (skew>=.14 && skew<=.43) {
+                  detected=angled;
+                  angles.push({asset,detected,report,rim:sampleColors(raster,detected.rimSamples)});
+                  report.inferredView='angle';
+                  report.note='';
+                }
+              } catch {}
+            }
           }
         }
       }
@@ -307,7 +385,12 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
   best.report.note=best.detected.rotation ? '已校正拍摄时的画面倾斜' : best.asset.view==='angle' ? '根据双侧镜片轮廓重新识别为正面' : '';
   const reviewed=frontCorrections(evidence,best.asset,best.detected);
   const manualLens=Boolean(reviewed.leftLens || reviewed.rightLens);
-  let detected=best.detected;
+  let finer=null;
+  if (!Object.keys(reviewed).length && best.detected.pairedBounds) {
+    try { finer=await refineFront(best,signal); }
+    catch(error) { if(error.name==='AbortError') throw error; }
+  }
+  let detected=finer || best.detected;
   const back=rears.sort((a,b)=>b.score-a.score).find(entry=>{
     const merged=blendBack(detected,entry.detected);
     if(!merged) {entry.report.note='与正面轮廓差异较大，需核对是否同一款或重拍';return false;}
@@ -318,12 +401,13 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
     back.report.uses.push(manualLens ? '对照已描点开口' : '校正镜片开口');
     back.report.note=manualLens ? '正面开口已保存描点，背面仅供对照' : '背面反向配准后，按较低权重修正左右开口';
   }
-  const colorViews=[];
+  const colorViews=[], matchingAngles=[];
   if(back?.rim) colorViews.push({color:back.rim});
   for(const item of angles) {
     if(Math.abs(gapFraction(item.detected)-gapFraction(best.detected))>.09 || maxRelativeSkew(item.detected)>.43) {
       item.report.note='斜视开口差异较大，未采样'; continue;
     }
+    matchingAngles.push(item);
     if(item.rim && best.rim && agreement(best.rim,item.rim) && !overrides.frame) {
       colorViews.push({color:item.rim});
       item.report.uses.push('镜框色泽');
@@ -362,10 +446,11 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
     }
     selectedSides.push(side);
   }
+  const oblique=await recoverObliqueBend(matchingAngles,evidence,signal);
   for(const [key,label] of [['Left','左'],['Right','右']]) {
     for(const [view,description] of [['side','弯折'],['top','内收']]) {
       const record=evidence.profiles[key]?.[view];
-      if(!record || record.origin==='automatic') continue;
+      if(!record || ['automatic','oblique'].includes(record.origin)) continue;
       const report=views.find(item=>item.assetId===record.assetId);
       if(!report.uses.length) report.note='';
       report.uses.push(label+'镜腿'+description+' · 已保存描点');
@@ -389,17 +474,19 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
     model=createPhotoModel(project,best.asset,selectedParameters,'subject',detected.points,{detected,evidence:modelEvidence});
   } catch(error) {
     if(!back || manualLens) throw error;
-    detected=applyReview(best.detected);
+    detected=applyReview(finer || best.detected);
     back.report.uses=[];
     back.report.note='背面对照导致轮廓冲突，保留正面形状';
     model=createPhotoModel(project,best.asset,selectedParameters,'subject',detected.points,{detected,evidence:modelEvidence});
   }
   if(reviewed.leftLens) best.report.uses.push('左开口 · 已保存描点');
   if(reviewed.rightLens) best.report.uses.push('右开口 · 已保存描点');
+  if(finer) best.report.uses.push('原图高分辨率轮廓复核');
+  if(finer?.endpiecesRefined && model.parameters.frontGeometry?.outline) best.report.uses.push('镜框两端外形');
   if(model.parameters.frontGeometry?.outline) best.report.uses.push(reviewed.frontOutline?'镜框外沿 · 已保存描点':'镜框外沿与中梁');
   else if(model.parameters.frontGeometry?.bridges?.length) best.report.uses.push('中梁位置与色泽');
   const coverage=Object.fromEntries(['Left','Right'].map(key=>[key,{
-    side:!!evidence.profiles[key]?.side,top:!!evidence.profiles[key]?.top,
+    side:!!evidence.profiles[key]?.side && evidence.profiles[key].side.origin!=='oblique',top:!!evidence.profiles[key]?.top,
   }]));
   const sides=Object.values(coverage);
   const fullProfile=sides.every(side=>side.side && side.top);
@@ -421,11 +508,14 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
   }
   model.parameters={...model.parameters,photoDetails:{nose:detail.nose,hinges:detail.hinges,roundedTips:true}};
   const autoAppearance=buildLook(best.rim || [56,56,56],colorViews,
-    selectedSides.sort((a,b)=>b.score-a.score)[0]?.result,top?.result,best.tint);
-  const provenance={...model.modelProvenance,methodVersion:'photo-multiview-v1',dimensionSource:'photo-relative-preview',
+    selectedSides.sort((a,b)=>b.score-a.score)[0]?.result,top?.result,best.tint,oblique[0]);
+  const provenance={...model.modelProvenance,methodVersion:'photo-multiview-v2',dimensionSource:'photo-relative-preview',
     dimensionStatus:'pending',contourDetection:detected.method,views,
     autoAppearance,frontRotation:best.detected.rotation || 0,
     quality:{coverage,backAligned:!!back?.report.uses.includes('校正镜片开口'),frontOutline:!!model.parameters.frontGeometry?.outline,
+      ...(finer && {frontRefined:true}),
+      ...(finer?.endpiecesRefined && model.parameters.frontGeometry?.outline && {endpiecesRefined:true}),
+      ...(oblique.length && {obliqueSides:oblique.map(item=>item.side)}),
       fullProfile,estimatedSide,detailApproximation:{nose:detail.nose,hinges:detail.hinges.length}},
   };
   return {

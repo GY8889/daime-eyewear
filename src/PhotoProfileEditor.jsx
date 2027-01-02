@@ -246,7 +246,7 @@ export default function PhotoProfileEditor({ project, front, evidence = {}, onCh
     return <button type="button" className="button light photo-profile-control" aria-label={label} key={kind} disabled={!candidates.length}
       onClick={() => setActive({ kind, side })}>
       <span>{stepNames[kind]}</span>
-      <small>{saved ? '已描点' : record ? '照片已变' : candidates.length ? '可描点' : '待补照片'}</small>
+      <small>{record?.origin==='oblique' ? '斜视估算' : saved ? '已描点' : record ? '照片已变' : candidates.length ? '可描点' : '待补照片'}</small>
     </button>;
   }
 

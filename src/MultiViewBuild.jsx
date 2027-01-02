@@ -122,7 +122,8 @@ export default function MultiViewBuild({ project, update, onModel, onUpload, aut
     </div>}
     {current && !drift && project.modelProvenance.quality && <p className="muted">
       {!project.modelProvenance.quality.frontOutline && '镜圈外沿为估算。'}
-      {!project.modelProvenance.quality.fullProfile && '未覆盖的镜腿视角仍为估算。'}
+      {project.modelProvenance.quality.obliqueSides?.length>0 && '已用斜视图补估镜腿尾端下弯。补拍水平侧照可校正弯折。'}
+      {!project.modelProvenance.quality.fullProfile && !project.modelProvenance.quality.obliqueSides?.length && '未覆盖的镜腿视角仍为估算。'}
       {details && (details.nose || details.hinges>0) && 
         [details.nose && '鼻托',details.hinges>0 && '铰链接缝'].filter(Boolean).join('、')+'已作外观补充。'}
     </p>}

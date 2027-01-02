@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {analyzeTempleView} from '../src/photo-view-tracking.js';
+import {analyzeObliqueTemple,analyzeTempleView} from '../src/photo-view-tracking.js';
 import {multiviewPhotoSources} from '../src/photo-model.js';
 import {inferredPhotoView,photoViewForAnalysis} from '../src/photo-views.js';
 
@@ -68,6 +68,14 @@ assert(thick?.sections.some(([,fraction])=>fraction>.035), 'a broad bright arm r
 assert(thick.points[0][1]-thick.points.at(-1)[1]>.15);
 assert.equal(analyzeTempleView(drawing(360,300,darkPlate),asset,'side'),null);
 assert.equal(analyzeTempleView(drawing(360,300,darkPlate),asset,'top'),null);
+
+const angled=drawing(420,300);
+const openings=[[[.18,.38],[.28,.38],[.28,.68],[.18,.68]],[[.35,.38],[.57,.38],[.57,.70],[.35,.70]]];
+angled.stroke([[250,126],[310,126],[372,126],[375,134],[373,170]],[58,43,32],2);
+const hook=analyzeObliqueTemple(angled,openings);
+assert.equal(hook?.side,'Right');
+assert.ok(hook.drop>.30 && hook.drop<.58);
+assert.equal(analyzeObliqueTemple(drawing(420,300),openings),null);
 
 const original={...asset,kind:'image',view:'unassigned',prior:'/old.jpg'};
 const expected=multiviewPhotoSources({assets:[

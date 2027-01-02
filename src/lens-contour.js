@@ -194,6 +194,56 @@ function outsideBoundary(component, width, height) {
   return outline.map(([x, y]) => [x / (width - 1), 1 - y / (height - 1)]);
 }
 
+export function refineDarkEndpieces(pixels, detection, rim) {
+  if (!detection.outerContour || !rim || Math.max(...rim)>100) return null;
+  const {width,height,data}=pixels;
+  const mask=new Uint8Array(width*height);
+  fillPolygon(mask,width,height,detection.outerContour.map(([x,y])=>[x*(width-1),(1-y)*(height-1)]));
+  const gray=(x,y)=>{
+    const index=(y*width+x)*4;
+    return data[index+3]<180 ? 255 : data[index]*.213+data[index+1]*.715+data[index+2]*.072;
+  };
+  const found=detection.lensContours.map((polygon,index)=>{
+    const xs=polygon.map(([x])=>x*(width-1)),ys=polygon.map(([,y])=>(1-y)*(height-1));
+    const lowX=Math.min(...xs),highX=Math.max(...xs),top=Math.min(...ys),b=Math.max(...ys)-top;
+    const span=highX-lowX,direction=index===0?-1:1;
+    const edge=direction<0 ? lowX : highX;
+    const origin=Math.round(edge-direction*span*.14);
+    const limit=Math.max(4,Math.min(width-5,Math.round(edge+direction*span*.34)));
+    const rows=[];
+    for(let y=Math.round(top+b*.14);y<=top+b*.56;y++) {
+      let start=origin;
+      while (start!==limit && mask[y*width+start+direction]) start+=direction;
+      if (start===limit || !mask[y*width+start] || gray(start,y)>121) continue;
+      const background=gray(limit,y);
+      if(background<119) continue;
+      const threshold=Math.min(114,(background+Math.max(...rim))*.49);
+      let end=start, misses=0;
+      for (let x=start+direction;x!==limit;x+=direction) {
+        if (gray(x,y)>threshold) { if(++misses>=3) break; continue; }
+        end=x;
+        misses=0;
+      }
+      if((end-start)*direction>Math.max(1,span*.015)) rows.push({y,start,end});
+    }
+    // Require a coherent tab on both sides so shadows or a single visible temple do not extend the rim.
+    const groups=[];
+    for (const row of rows) {
+      let current=groups.at(-1);
+      if (!current || row.y-current.at(-1).y>2) groups.push(current=[]);
+      current.push(row);
+    }
+    const band=groups.sort((a,b)=>b.length-a.length)[0];
+    if (!band || band.length<b*.065) return null;
+    return {band,direction,extension:Math.max(...band.map(row=>(row.end-row.start)*direction))/span};
+  });
+  if (found.some(side=>!side || side.extension<.035) || Math.abs(found[0].extension-found[1].extension)>.16) return null;
+  for(const {band,direction} of found) for(const {y,start,end} of band) {
+    for(let x=start;x!==end+direction;x+=direction) mask[y*width+x]=1;
+  }
+  return outsideBoundary(index=>mask[index]===1,width,height);
+}
+
 function frameOutline(left, right, contours, frames, width, height, oblique) {
   if (contours.some(contour => !contour.ring)) return null;
   const mask = new Uint8Array(width * height);

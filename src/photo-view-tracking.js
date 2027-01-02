@@ -394,6 +394,64 @@ function colorSample(image, indices) {
   return [0,1,2].map(index=>median(colors.map(rgb=>rgb[index])));
 }
 
+// An oblique photo may show a shaft and its downward hook outside the near lens.
+// Only the vertical drop is used. The top photo supplies the plan-view path.
+export function analyzeObliqueTemple(image, lenses) {
+  const bounds=lenses.map(points=>points.reduce(([left,bottom,right,top],[x,y])=>[
+    Math.min(left,x),Math.min(bottom,y),Math.max(right,x),Math.max(top,y),
+  ],[1,1,0,0]));
+  const widths=bounds.map(([left,,right])=>right-left);
+  const near=widths[0]>widths[1] ? 0 : 1;
+  if (widths[near]<widths[1-near]*1.16) return null;
+  const [left,bottom,right,top]=bounds[near];
+  const direction=near===0 ? -1 : 1;
+  const r=raster(image,0,direction,darkSceneBackground(image));
+  const lensHeight=(top-bottom)*r.cross;
+  const edge=(direction===1 ? right : 1-left)*r.length;
+  const edgeY=(1-top)*r.cross;
+  const anchors=[];
+  for(let u=Math.round(edge-2);u<Math.min(edge+r.length*.115,r.length*.74);u+=3) {
+    for(let v=Math.round(edgeY+lensHeight*.20);v<=edgeY+lensHeight*.52;v+=2) {
+      const support=[3,6,9,12,18].map(delta=>r.ridge(u+delta,v));
+      if (support.filter(value=>value>6).length<4) continue;
+      anchors.push({u,v,score:median(support)});
+    }
+  }
+  let best=null;
+  for (const anchor of peaks(anchors,7,r.length*.020)) {
+    const track=lane(r,anchor,{range:.062,floor:6,span:.155,reach:3});
+    if (!track || track.observedRatio<.72) continue;
+    const [endX,endY]=track.points.at(-1);
+    if (endX<edge+r.length*.18 || endX>r.length*.98) continue;
+    const ends=[];
+    for(let u=Math.max(endX-4,7);u<Math.min(endX+r.length*.037,r.length-7);u++) {
+      let cursor=u, last=endY, supported=0, misses=0;
+      const until=Math.min(r.cross-5,Math.ceil(endY+lensHeight*.76));
+      for(let v=endY+3;v<=until;v+=2) {
+        let strength=0, next=cursor;
+        for(let u2=Math.max(6,cursor-2);u2<=Math.min(r.length-7,cursor+2);u2++) {
+          if(Math.abs(u2-u)>r.length*.014) continue;
+          const contrast=crossRidge(r,u2,v,5)-Math.abs(cursor-u2)*2;
+          if(contrast>strength) {strength=contrast;next=u2;}
+        }
+        if(strength<12) { if(++misses>=4) break; continue; }
+        misses=0;
+        cursor=next;
+        last=v;
+        supported++;
+      }
+      const drop=(last-endY)/lensHeight;
+      const coverage=supported*2/Math.max(1,last-endY);
+      if(drop>=.19 && drop<=.76 && coverage>=.72) ends.push({drop,coverage,offset:Math.abs(u-endX)});
+    }
+    const hook=ends.sort((a,b)=>b.drop*b.coverage-a.drop*a.coverage)[0];
+    if (!hook) continue;
+    const score=track.score*hook.coverage-hook.offset;
+    if(!best || score>best.score) best={side:near===0?'Left':'Right',drop:hook.drop,score,shaft:armFinish(image,r,track).shaft};
+  }
+  return best;
+}
+
 export function analyzeTempleView(image, asset, view) {
   if (view==='top') {
     const background = darkSceneBackground(image);
@@ -415,7 +473,9 @@ export function analyzeTempleView(image, asset, view) {
       });
     }
     const shaft=finishes.find(finish=>finish.shaft)?.shaft;
-    return {score:result.score,profiles,shaft,wrapRatio:topFrontBend(r,result.anchor,first,second)};
+    const tips=finishes.filter(finish=>finish.tip && finish.tipStart).map(finish=>finish.tip);
+    const tip=tips.length ? [0,1,2].map(channel=>median(tips.map(color=>color[channel]))) : null;
+    return {score:result.score,profiles,shaft,tip,wrapRatio:topFrontBend(r,result.anchor,first,second)};
   }
   const background = darkSceneBackground(image);
   const result=runSide(image) || (background !== null && runSide(image,background));

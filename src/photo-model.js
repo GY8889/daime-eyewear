@@ -240,6 +240,14 @@ export function createPhotoModel(project, source, parameters, contourMode, conto
       const record = evidence?.profiles?.[side]?.[view];
       if (!validPhotoEvidence(project, record)) continue;
       const profile = (profiles[side] ||= {});
+      if (view==='side' && record.origin==='oblique') {
+        if (record.dropToLensHeight>=.19 && record.dropToLensHeight<=.76) {
+          const drop=record.dropToLensHeight*numeric.lensHeight;
+          profile.side=[[0,0],[.67,0],[.85,-drop*.12],[.94,-drop*.50],[1,-drop]];
+          profileSources[side]={side:{assetId:record.assetId,sourceUrl:record.sourceUrl,projection:'oblique'}};
+        }
+        continue;
+      }
       profile[view] = profilePoints(record, view, numeric.temple);
       if (view === 'side' && record.heightMm >= .5 && record.heightMm <= 20) profile.height = +record.heightMm;
       if (Array.isArray(record.sections)) {

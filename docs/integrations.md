@@ -14,6 +14,13 @@
 
 开放平台入口。[淘宝开放平台](https://open.taobao.com) · [京东开放平台](https://open.jd.com) · [拼多多开放平台](https://open.pinduoduo.com) · [抖店开放平台](https://op.jinritemai.com) · [微信商户平台](https://pay.weixin.qq.com)
 
+## 照片建模与试戴服务调研
+
+- Jeeliz 新版可根据商品页照片制作试戴模型并提供网站集成代码。旧版 Widget 支持试戴已有模型。公开资料未确认新版独立 GLB 交付、生成 API 和尺寸误差。 [Jeeliz](https://jeeliz.com/) · [Widget 文档](https://github.com/jeeliz/jeelizGlassesVTOWidget)
+- My LooC 的消费端主要用于试戴镜架库。其开发商另提供从商品图片、实镜架或工程文件制作试戴资产的商用服务，公开页面未提供模型生成接口、交付格式和量测验收。 [My LooC App](https://apps.apple.com/cn/app/my-looc-virtual-try-on/id1463380262) · [LooC 商用服务](https://www.looc.io/en/web-try-on/)
+- Solos VTO 的历史资料介绍了前后相机试戴及分享。旧应用商店链接已无法打开，未确认建模接口。 [历史应用资料](https://apkpure.net/solos-vto-tryon-glasses/hk.com.solos.vto)
+- COLMAP 一类摄影测量依赖重叠视图、视差及匹配特征。转台的固定背景可用掩码排除。Apple Object Capture 提醒细薄、高反光和透明物体难以重建，并建议漫射光及较高的相邻照片重合。照片链路使用现有工作台内的分视角轮廓和镜腿证据，确切毫米尺寸用同平面比例尺或实测复核。 [COLMAP](https://colmap.github.io/tutorial.html) · [COLMAP 遮罩](https://colmap.github.io/faq.html#mask-image-regions) · [Apple Object Capture](https://developer.apple.com/documentation/realitykit/capturing-photographs-for-realitykit-object-capture)
+
 ## 独立站与二维码
 
 设定 PUBLIC_BASE_URL 为顾客实际可访问的公开 HTTPS 站点。启用 HTTPS 反向代理后按实际拓扑配置 TRUST_PROXY。商品版本一经确认即固化商品资料。顾客详情实时读取该门店 SKU 的可售库存。展示链接、二维码和商品包均由实际发布版本派生。
