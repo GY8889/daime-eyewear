@@ -8,7 +8,7 @@ import {syncWorkbenchProject} from './sku-sync.js';
 import './sku-sync.css';
 import {detectLensContour} from './lens-contour.js';
 import {subjectFor} from './subject-photo.js';
-import {createPhotoModel,matchesPhotoModelSource,multiviewPhotoSources,normalizePhotoContour,photoModelDefaults,photoModelSources,suggestPhotoModelDimensions} from './photo-model.js';
+import {createPhotoModel,matchesPhotoModelSource,multiviewPhotoSources,photoModelIsOutdated,normalizePhotoContour,photoModelDefaults,photoModelSources,suggestPhotoModelDimensions} from './photo-model.js';
 import PhotoProfileEditor from './PhotoProfileEditor.jsx';
 import PhotoModelCompare from './PhotoModelCompare.jsx';
 import {dw5877ProfileEvidence} from './dw5877-profile.js';
@@ -123,24 +123,18 @@ export function PhotoPanel({project,image,update,toast,setAlign,setMode,showComp
   </>;
 }
 
-export function ModelMaterialPanel({project,update,toast,viewer,ready,onModel,onUpload,autoBuild,onAutoBuild}) {
+export function ModelMaterialPanel({project,update,toast,viewer,ready,showModelTools,hasModel,busy,onModel,onUpload,autoBuild,onAutoBuild}) {
   const [compareModel,setCompareModel] = useState(false);
   const modelPhoto = photoModelSources(project).find(item=>matchesPhotoModelSource(project.modelProvenance,item));
-  const hasLocalModel = Boolean(project.model || project.parameters);
-  const generate = <MultiViewBuild project={project} update={update} onModel={onModel} onUpload={onUpload} autoBuild={autoBuild} onAutoBuild={onAutoBuild}/>;
+  const canGenerate = multiviewPhotoSources(project).length>0;
   return <>
-    {hasLocalModel && <div className="small-action-row wrap">
-      {modelPhoto && <button type="button" className="button light" disabled={!ready} onClick={()=>setCompareModel(true)}>对照实拍与模型</button>}
+    {(canGenerate || !hasModel) && <MultiViewBuild project={project} update={update} onModel={onModel} onUpload={onUpload} autoBuild={autoBuild} onAutoBuild={onAutoBuild} hasModel={hasModel} busy={busy}/>}
+    {showModelTools && <div className="small-action-row wrap">
+      {modelPhoto && !photoModelIsOutdated(project) && <button type="button" className="button light" disabled={!ready} onClick={()=>setCompareModel(true)}>对照实拍与模型</button>}
       <button type="button" className="button light" disabled={!ready} onClick={()=>viewer.current?.exportModel().then(blob=>download(blob,project.sku+'.glb')).catch(error=>toast(error.message))}><ArrowDownToLine size={15}/>导出 GLB</button>
     </div>}
     {compareModel && modelPhoto && <PhotoModelCompare photo={modelPhoto} project={project} viewer={viewer} close={()=>setCompareModel(false)}/>}
-    {hasLocalModel && project.modelKind==='import' ? <>
-      <p className="panel-note">已导入工程模型。可旋转查看、切换视角或导出 GLB。</p>
-      {multiviewPhotoSources(project).length>0 && <details className="workspace-details">
-        <summary>从照片生成替代模型</summary>
-        {generate}
-      </details>}
-    </> : generate}
+    {showModelTools && project.modelKind==='import' && <p className="panel-note">当前预览为导入的工程模型。</p>}
   </>;
 }
 

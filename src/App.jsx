@@ -7,7 +7,7 @@ import {editReference,pdfPage,referenceFor,ReferenceImage,ReferenceLayers} from 
 import {asBlob,enhance} from './photo.js';
 import {glassesCleanupMethod,subjectFor} from './subject-photo.js';
 import {extractGlassesPhoto} from './glasses-cleanup.js';
-import {multiviewPhotoSources,photoModelUsesAsset} from './photo-model.js';
+import {multiviewPhotoSources,photoModelInputChanged,photoModelIsOutdated,photoModelUsesAsset} from './photo-model.js';
 import {inferredPhotoView,photoViewForAnalysis} from './photo-views.js';
 import ProjectPicker from './ProjectPicker.jsx';
 import BackgroundPicker,{PhotoBackgroundPicker} from './BackgroundPicker.jsx';
@@ -37,10 +37,7 @@ const productPhoto = asset => asset?.kind==='image' && !asset.referenceOnly && !
 
 function stalePhotoModel(project, assetId) {
   if (!photoModelUsesAsset(project.modelProvenance,assetId)) return {};
-  const verification = {measured:{},pointNotes:{},renders:{},renderSnapshots:{}};
-  return project.modelProvenance.sourceId===assetId
-    ? {...verification,parameters:null,model:null,modelProvenance:null,photoModelDraft:null}
-    : {...verification,modelProvenance:{...project.modelProvenance,dimensionStatus:'pending',sourceChanged:true}};
+  return photoModelInputChanged(project);
 }
 
 function Help({close}) {
@@ -241,7 +238,10 @@ export default function App() {
   const hasLocalModel = !!(project.model || sceneParams);
   const externalViewer = !hasLocalModel ? project.externalViewer : null;
   const hasModel = hasLocalModel || !!externalViewer;
-  const canBuildPhotos = !hasModel && multiviewPhotoSources(project).length>0;
+  const canBuildPhotos = multiviewPhotoSources(project).length>0;
+  const modelOutdated = sceneParams && photoModelIsOutdated(project);
+  const sourceSummary = project.originKind==='design-render-reconstruction' &&
+    multiviewPhotoSources(project).some(photo=>photo.originKind!=='design-render') ? '' : project.sourceSummary;
   const subjectBounds = subject?.bounds;
   const subjectFrame = Array.isArray(subjectBounds) && subjectBounds.length===4 && subjectBounds.every(Number.isFinite) && subjectBounds[2]>0 && subjectBounds[3]>0 && subject.imageWidth>0 && subject.imageHeight>0
     ? [subjectBounds[0]*subject.imageWidth,subjectBounds[1]*subject.imageHeight,subjectBounds[2]*subject.imageWidth,subjectBounds[3]*subject.imageHeight] : null;
@@ -321,6 +321,10 @@ export default function App() {
     setAutoBuild(false);
     setMaterialsOpen(true);
     setCleanPreview(null);
+    setShowCompare(false);
+    setShowProcessed(false);
+    setExpanded(false);
+    setThreeView('angle');
     setPortrait(null);
     setMode(p.externalViewer && !p.model && !p.parameters ? '3d' : 'photo');
     setProjectMenu(false);
@@ -387,7 +391,7 @@ export default function App() {
       measured:{},pointNotes:{},renders:{},renderSnapshots:{},replacement:null,replacementUndo:null}));
     setMode('3d');
     setThreeView('angle');
-    setToast('多角度模型已生成');
+    setToast('已用当前款式素材生成新的 3D 模型');
   }
   function selectAsset(a) {
     setSelected(a.id);
@@ -411,11 +415,10 @@ export default function App() {
     update(p=>{
       const current = p.assets.find(item=>item.id===selected);
       const changesEvidence = current && (('view' in patch && patch.view!==current.view) || ('part' in patch && patch.part!==current.part));
-      const affected = changesEvidence && photoModelUsesAsset(p.modelProvenance,selected);
-      return {assets:p.assets.map(a=>a.id===selected ? {...a,...patch} : a),...(affected ? {
-        modelProvenance:{...p.modelProvenance,sourceChanged:true,dimensionStatus:'pending'},
-        measured:{},pointNotes:{},renders:{},renderSnapshots:{},
-      } : {})};
+      const assets = p.assets.map(a=>a.id===selected ? {...a,...patch} : a);
+      const affected = changesEvidence && (photoModelUsesAsset(p.modelProvenance,selected) ||
+        multiviewPhotoSources({...p,assets}).some(a=>a.id===selected));
+      return {assets,...(affected ? photoModelInputChanged(p) : {})};
     });
   }
   function saveDraft(show=true) {
@@ -468,6 +471,7 @@ export default function App() {
     const errors = [];
     const added = [];
     const batch = [...items];
+    const modelInputAt = Date.now();
     try {
       for (const raw of batch) {
         const type = identifyFile(raw);
@@ -482,7 +486,7 @@ export default function App() {
           const view = type.kind==='model' ? 'model' : type.kind==='archive' ? 'source' : type.kind==='pdf' ? 'cad' : inferred;
           const retainedView = old?.kind===type.kind ? photoViewForAnalysis(old) : undefined;
           const next = {id:makeId(),name:upload.name || file.name,url:upload.url,size:upload.size || file.size,kind:type.kind,view:retainedView || view,viewConfirmed:old?.viewConfirmed,part:old?.part || '',color:old?.color || project.color,main:!!old?.main,prior:old?.url || null};
-          if (type.kind==='image') next.originalUrl = upload.url;
+          if (type.kind==='image') Object.assign(next,{originalUrl:upload.url,modelInputAt});
           if(type.ext==='gltf') { next.bundled = true; next.prior = (await uploadFile(raw)).url; }
           added.push(next);
         } catch (error) { errors.push(raw.name+' '+error.message); }
@@ -498,7 +502,8 @@ export default function App() {
           if (replacementId) delete edits[replacementId];
           const subjects={...p.subjects};
           if(replacementId) delete subjects[replacementId];
-          const staleModel=stalePhotoModel(p,replacementId);
+          const receivedPhoto = multiviewPhotoSources({assets:added}).length>0;
+          const staleModel = receivedPhoto ? photoModelInputChanged(p) : stalePhotoModel(p,replacementId);
           const model = added.find(a=>a.kind==='model');
           return model ? {assets,subjects,photoEdits:edits,model:model.url,modelKind:'import',parameters:null,modelProvenance:null,measured:{},pointNotes:{},modelMap:null,modelPreview:null,unit:'',renders:{},renderSnapshots:{}} : {assets,subjects,photoEdits:edits,...staleModel};
         });
@@ -547,7 +552,9 @@ export default function App() {
   function moveAsset() {
     const target = projects.find(p=>p.id===cropInput.current?.value);
     if (!asset || !target || target.id===project.id) return;
-    setProjects(items=>items.map(p => p.id===target.id ? {...p,assets:[...p.assets,{...asset,main:false}]} : p.id===project.id ? {...p,...stalePhotoModel(p,asset.id),assets:p.assets.filter(a=>a.id!==asset.id)} : p));
+    const moved = {...asset,main:false,modelInputAt:Date.now()};
+    const affectsTarget = multiviewPhotoSources({assets:[moved]}).length>0;
+    setProjects(items=>items.map(p => p.id===target.id ? {...p,...(affectsTarget ? photoModelInputChanged(p) : {}),assets:[...p.assets,moved]} : p.id===project.id ? {...p,...stalePhotoModel(p,asset.id),assets:p.assets.filter(a=>a.id!==asset.id)} : p));
     setSelected(cover?.id===asset.id ? '' : cover?.id);
     setToast('素材已移动到 '+target.name);
   }
@@ -674,7 +681,7 @@ export default function App() {
   const canvas = <div className={'work-canvas '+(mode==='3d'&&!usePortrait?'canvas-three':'')+(traceMode||pinMode||measure?' canvas-picking':'')+(referenceLayers.length&&!splitReferences?' canvas-layered':'')} onClick={canvasClick} onPointerDown={e=>{
     if(mode==='photo'&&showCompare&&zoom>100&&!pinMode&&!traceMode){e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX-pan.x,y:e.clientY-pan.y};}
   }} onPointerMove={e=>{if(drag.current)setPan({x:e.clientX-drag.current.x,y:e.clientY-drag.current.y});}} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
-    <div className="canvas-corner-label"><span className="green-dot"/>{internalReference?'内部资料':mode==='3d' && project.modelProvenance?.dimensionStatus==='pending'?'眼镜模型 · 比例待确认':usePortrait?'模特试戴预览':mode==='3d'?'3D 场景':align&&referenceLayers.length?(splitReferences?'分图对照':referenceLayers.length+' 层参考素材'):asset?.kind==='pdf'?'PDF 工程图':asset?.kind==='archive' || ['cad','grid'].includes(asset?.view)?'工程参考':traceMode?'按顺序点选镜片开口':photoBackdropVisible?'照片换底':cleanVisible?'纯净图':showProcessed&&shownPhoto?'修图预览':'原图'}</div>
+    <div className="canvas-corner-label"><span className="green-dot"/>{internalReference?'内部资料':mode==='3d' && modelOutdated?'历史预览 · 模型待更新':mode==='3d' && project.modelProvenance?.dimensionStatus==='pending'?'眼镜模型 · 比例待确认':usePortrait?'模特试戴预览':mode==='3d'?'3D 场景':align&&referenceLayers.length?(splitReferences?'分图对照':referenceLayers.length+' 层参考素材'):asset?.kind==='pdf'?'PDF 工程图':asset?.kind==='archive' || ['cad','grid'].includes(asset?.view)?'工程参考':traceMode?'按顺序点选镜片开口':photoBackdropVisible?'照片换底':cleanVisible?'纯净图':showProcessed&&shownPhoto?'修图预览':'原图'}</div>
     {mode==='3d' && hasLocalModel && !usePortrait && stage!==4 && <div className="canvas-background-control" onClick={event=>event.stopPropagation()}><BackgroundPicker {...backgroundPicker} compact/></div>}
     {mode==='photo' && stage===0 && subjectEligible && <div className="canvas-background-control" onClick={event=>event.stopPropagation()}><PhotoBackgroundPicker choice={photoBackdrop?.choice || 'original'} image={photoBackdrop?.image} disabled={busy || cleanupPending || photoBackdropPending} onChange={applyPhotoBackdrop} onUpload={file=>applyPhotoBackdrop('image',file)}/></div>}
     {photoBackdropVisible && (photoBackdropImage ? <img className="photo-backdrop-layer" src={photoBackdropImage} alt=""/>
@@ -777,7 +784,7 @@ export default function App() {
           <div className="asset-list">
             {sceneParams && (filter==='全部' || filter==='3D') && <button type="button" className={'asset-row '+(mode==='3d'?'active':'')} onClick={openModelView}>
               <div className="asset-thumb"><Box size={22}/></div>
-              <span className="asset-caption"><strong>生成的 3D 模型</strong><small>当前款式</small></span>
+              <span className="asset-caption"><strong>生成的 3D 模型</strong><small>{modelOutdated?'模型待更新':'当前款式'}</small></span>
               {mode==='3d' && <Check size={15} className="asset-check"/>}
             </button>}
             {assets.map(a=><button className={'asset-row '+(a.id===selected?'active':'')} key={a.id} onClick={()=>selectAsset(a)}>
@@ -833,10 +840,9 @@ export default function App() {
         </aside> : <aside className="studio-card inspector">
           <header className="panel-header"><span className="panel-icon">{React.createElement(stages[stage].icon,{size:19})}</span><div><h2>{stage===0 && mode==='3d'?'模型素材':fitText[stages[stage].name]}</h2><p>{stages[stage].sub}</p></div></header>
           <div className="inspector-body">
-            {stage===0 && project.sourceSummary && <p className="panel-note">{project.sourceSummary}</p>}
-            {stage===0 && mode==='3d' && (externalViewer
-              ? <p className="panel-note">{externalViewer.provider} 分享模型。<a href={externalViewer.url} target="_blank" rel="noreferrer">打开原始 3D</a></p>
-              : <ModelMaterialPanel key={project.id} project={project} update={update} toast={setToast} viewer={viewer} ready={ready} onModel={showMultiview} onUpload={()=>input.current?.click()} autoBuild={autoBuild} onAutoBuild={()=>setAutoBuild(false)}/>)}
+            {stage===0 && sourceSummary && <p className="panel-note">{sourceSummary}</p>}
+            {stage===0 && (canBuildPhotos || mode==='3d') && <ModelMaterialPanel key={project.id} project={project} update={update} toast={setToast} viewer={viewer} ready={ready} showModelTools={mode==='3d' && hasLocalModel} hasModel={hasModel} busy={busy} onModel={showMultiview} onUpload={()=>input.current?.click()} autoBuild={autoBuild} onAutoBuild={()=>setAutoBuild(false)}/>}
+            {stage===0 && mode==='3d' && externalViewer && <p className="panel-note">{externalViewer.provider} 分享模型。<a href={externalViewer.url} target="_blank" rel="noreferrer">打开原始 3D</a></p>}
             {stage===0 && mode==='photo' && <>
               {asset ? <>
                 <div className="section-title">当前素材</div>

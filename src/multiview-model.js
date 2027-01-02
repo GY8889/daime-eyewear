@@ -1,6 +1,6 @@
 import {loadImage} from './photo.js';
 import {detectLensContourFromPixels,refineDarkEndpieces} from './lens-contour.js';
-import {createPhotoModel,multiviewPhotoSources,photoModelDefaults,suggestPhotoModelDimensions,validPhotoEvidence} from './photo-model.js';
+import {createPhotoModel,multiviewPhotoSources,newMultiviewPhotoInputs,photoModelDefaults,suggestPhotoModelDimensions,validPhotoEvidence} from './photo-model.js';
 import {analyzeObliqueTemple,analyzeTempleView} from './photo-view-tracking.js';
 import {frontDetailHint,photoModelDetails} from './photo-model-details.js';
 import {photoViewForAnalysis} from './photo-views.js';
@@ -275,9 +275,15 @@ async function recoverObliqueBend(angles,evidence,signal) {
 }
 
 export async function buildMultiviewPreview(project, { frontId, onProgress, parameters, signal } = {}) {
+  const unprocessed=new Set(newMultiviewPhotoInputs(project).map(asset=>asset.id));
+  const inputTime=asset=>asset.modelInputAt || Number(unprocessed.has(asset.id));
+  const newerInput=(a,b)=>inputTime(b.asset)-inputTime(a.asset);
   const assets=multiviewPhotoSources(project)
-    .sort((a,b)=>Number(b.id===frontId)-Number(a.id===frontId) || reviewOrder[photoViewForAnalysis(a)]-reviewOrder[photoViewForAnalysis(b)]);
+    .sort((a,b)=>Number(b.id===frontId)-Number(a.id===frontId) || inputTime(b)-inputTime(a) ||
+      reviewOrder[photoViewForAnalysis(a)]-reviewOrder[photoViewForAnalysis(b)]);
   if(!assets.length) throw new Error('请上传同一副眼镜的原图，至少包含清晰正面照');
+  const latestFrontInput=Math.max(0,...assets.filter(asset=>photoViewForAnalysis(asset)==='front').map(inputTime));
+  const eligibleFront=asset=>frontId ? asset.id===frontId : inputTime(asset)>=latestFrontInput;
   const views=assets.map(asset=>({assetId:asset.id,sourceUrl:asset.url,originalUrl:asset.originalUrl || asset.url,
     view:asset.view || 'unassigned',name:asset.name,uses:[],note:''}));
   const evidence=savedCorrections(project,assets);
@@ -355,8 +361,8 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
       report.note=error.message;
     }
   }
-  if (!frontal.length) {
-    for (const {asset,report,url} of retryFronts.slice(0,5)) {
+  if (!frontal.some(({asset})=>eligibleFront(asset))) {
+    for (const {asset,report,url} of retryFronts.filter(({asset})=>eligibleFront(asset)).slice(0,5)) {
       stillHere(signal);
       let image;
       try { image=await loadImage(url); } catch { continue; }
@@ -371,14 +377,15 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
             tint:lensAppearance(raster,detected,rim),nose:frontDetailHint(raster,detected)});
         } catch {}
       }
-      if (frontal.length) break;
+      if (frontal.some(item=>item.asset===asset)) break;
     }
   }
   views.slice(maxPhotos).forEach(report=>{report.note='超过单批可处理的照片数量，请选择较清晰的 24 张';});
   stillHere(signal);
   onProgress?.({done:Math.min(assets.length,maxPhotos),total:Math.min(assets.length,maxPhotos),name:''});
-  const best=frontId ? frontal.find(item=>item.asset.id===frontId) : frontal.sort((a,b)=>
-    Number(hasFaceCorrection(b.asset))-Number(hasFaceCorrection(a.asset)) || b.score-a.score)[0];
+  const best=frontal.filter(({asset})=>eligibleFront(asset)).sort((a,b)=>
+    newerInput(a,b) || Number(hasFaceCorrection(b.asset))-Number(hasFaceCorrection(a.asset)) || b.score-a.score)[0];
+  if (!best && latestFrontInput && !frontId) throw new Error('最新的正面照片未识别出两侧镜片开口。请核对照片角度，或替换为清晰正面照后重试。');
   if(!best) throw new Error('没能识别到两侧镜片开口。请在「核对照片角度」确认正面照；轮廓被遮挡或不清楚时再补拍。');
   best.report.inferredView=best.asset.view==='front' ? undefined : 'front';
   best.report.uses.push('左右镜片开口','镜框比例');
@@ -391,7 +398,7 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
     catch(error) { if(error.name==='AbortError') throw error; }
   }
   let detected=finer || best.detected;
-  const back=rears.sort((a,b)=>b.score-a.score).find(entry=>{
+  const back=rears.sort((a,b)=>newerInput(a,b) || b.score-a.score).find(entry=>{
     const merged=blendBack(detected,entry.detected);
     if(!merged) {entry.report.note='与正面轮廓差异较大，需核对是否同一款或重拍';return false;}
     if(!manualLens) detected=merged;
@@ -421,7 +428,7 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
     });
     if(checked) item.report.uses.push('对照正面开口');
   }
-  const top=overheads.sort((a,b)=>b.score-a.score)[0];
+  const top=overheads.sort((a,b)=>newerInput(a,b) || b.score-a.score)[0];
   if(top) {
     const applied=mergeEvidence(evidence,'top',top.result,top.dimensions);
     if(applied.length) {
@@ -435,7 +442,7 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
   for(const [key,label] of [['Left','左'],['Right','右']]) {
     const saved=evidence.profiles[key]?.side;
     const other=evidence.profiles[key==='Left'?'Right':'Left']?.side;
-    const side=sideCandidates[key].sort((a,b)=>b.score-a.score).find(item=>
+    const side=sideCandidates[key].sort((a,b)=>newerInput(a,b) || b.score-a.score).find(item=>
       (!saved || saved.assetId===item.asset.id) && other?.assetId!==item.asset.id && !selectedSides.some(used=>used.asset.id===item.asset.id));
     if(!side) continue;
     if(mergeEvidence(evidence,'side',side.result,side.dimensions).length) {
@@ -461,7 +468,7 @@ export async function buildMultiviewPreview(project, { frontId, onProgress, para
     return {...source,lensContours:lenses,points:lenses[1],outerContour:reviewed.frontOutline?.points || source.outerContour};
   };
   detected=applyReview(detected);
-  const dimensions=suggestPhotoModelDimensions(project,photoModelDefaults(project,best.asset),detected);
+  const dimensions=suggestPhotoModelDimensions(project,photoModelDefaults(project,best.asset,{reuseDraft:false}),detected);
   let model;
   const selectedParameters={...dimensions,...parameters};
   if(top?.result.wrapRatio && parameters?.wrap==null && !(selectedParameters.wrap>0)) {

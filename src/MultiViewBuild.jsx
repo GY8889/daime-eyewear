@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Box, Camera, Check, CircleAlert } from 'lucide-react';
 import { viewLabels } from './project.js';
-import { multiviewPhotoSources, photoModelSources } from './photo-model.js';
+import { multiviewPhotoSources, photoModelInputChanged, photoModelIsOutdated, photoModelSources } from './photo-model.js';
 import { photoViewForAnalysis } from './photo-views.js';
 import './multi-view-build.css';
 
@@ -15,17 +15,21 @@ const views = [
 const assignable = ['unassigned','front','back','left','right','side','angle','top','folded','detail'];
 const usages = { geometry:'几何', outline:'轮廓', scale:'比例', material:'色材', appearance:'外观', check:'核对', rejected:'未采用' };
 
-function modelSourceKey(assets) {
-  return JSON.stringify(assets.map(({id,url,originalUrl,view,part,viewConfirmed})=>[id,url,originalUrl,view,part,viewConfirmed]));
+function modelSourceKey(project) {
+  return JSON.stringify([
+    project.id,project.nominal,project.photoGeometryEvidence,
+    photoModelSources(project).map(({id,name,url,originalUrl,view,part,viewConfirmed,main,modelInputAt})=>
+      [id,name,url,originalUrl,view,part,viewConfirmed,main,modelInputAt]),
+  ]);
 }
 
-export default function MultiViewBuild({ project, update, onModel, onUpload, autoBuild, onAutoBuild }) {
+export default function MultiViewBuild({ project, update, onModel, onUpload, autoBuild, onAutoBuild, hasModel, busy }) {
   const originals = photoModelSources(project).filter(photo=>!photo.part && !photo.derivedFrom && !photo.id.startsWith('retouch-'));
   const photos = multiviewPhotoSources(project);
   const [phase,setPhase] = useState(null);
   const [error,setError] = useState('');
   const request = useRef(null);
-  const signature = modelSourceKey(photos);
+  const signature = modelSourceKey(project);
   const sourceKey = useRef(signature);
   sourceKey.current = signature;
 
@@ -40,7 +44,7 @@ export default function MultiViewBuild({ project, update, onModel, onUpload, aut
   }
 
   async function generate() {
-    if (request.current || !photos.length) return;
+    if (request.current || busy || !photos.length) return;
     const controller = new AbortController();
     request.current = controller;
     setPhase('正在读取原图');
@@ -75,7 +79,7 @@ export default function MultiViewBuild({ project, update, onModel, onUpload, aut
   },[autoBuild]);
 
   const used = project.modelProvenance?.views || [];
-  const drift = project.modelProvenance?.sourceChanged;
+  const drift = photoModelIsOutdated(project);
   const details = project.modelProvenance?.quality?.detailApproximation;
   const automatic = new Map(drift ? [] : used.filter(item=>item.inferredView && item.uses?.length)
     .map(item=>[item.assetId,item.inferredView]));
@@ -87,10 +91,7 @@ export default function MultiViewBuild({ project, update, onModel, onUpload, aut
     setError('');
     update(previous=>({
       assets:previous.assets.map(photo=>photo.id===id ? {...photo,view,viewConfirmed:true} : photo),
-      ...(previous.modelKind==='photo' && previous.modelProvenance ? {
-        modelProvenance:{...previous.modelProvenance,dimensionStatus:'pending',sourceChanged:true},
-        renders:{},renderSnapshots:{},measured:{},pointNotes:{},
-      } : {}),
+      ...photoModelInputChanged(previous),
     }));
   };
 
@@ -110,15 +111,15 @@ export default function MultiViewBuild({ project, update, onModel, onUpload, aut
     {unassigned>0 && <p className="muted">{unassigned} 张待判别角度。自动尝试识别，有需要可在下方更正。</p>}
     {!unassigned && !current && photos.length>0 && missing.length>0 && <p className="muted">补充{missing.map(view=>view.label).join('、')}可核对更多细节。</p>}
     {photos.length>0
-      ? <button type="button" className="button button-primary full multiview-generate" disabled={Boolean(phase)} onClick={generate}>
-        <Box size={17} aria-hidden="true"/>{phase ? '正在生成 3D…' : current ? '重新生成 3D 模型' : '自动识别并生成 3D'}
+      ? <button type="button" className="button button-primary full multiview-generate" disabled={Boolean(phase) || busy} onClick={generate}>
+        <Box size={17} aria-hidden="true"/>{phase ? '正在生成 3D…' : hasModel ? '重新生成 3D 模型' : '自动识别并生成 3D'}
       </button>
       : <button type="button" className="button button-primary full multiview-generate" onClick={onUpload}><Camera size={17} aria-hidden="true"/>上传多角度照片</button>}
     {phase && <div className="multiview-feedback"><p role="status">{phase}</p><button type="button" className="button light" onClick={cancel}>取消</button></div>}
     {error && <p className="multiview-error" role="alert"><CircleAlert size={16} aria-hidden="true"/>{error}</p>}
-    {current && <div className="multiview-state">
-      <Check size={16} aria-hidden="true"/>
-      <p>{drift ? '照片已更新，请重新生成。' : '模型已生成，可旋转查看并与原图对照。'}</p>
+    {current && !phase && <div className="multiview-state" role="status">
+      {drift ? <CircleAlert size={16} aria-hidden="true"/> : <Check size={16} aria-hidden="true"/>}
+      <p>{drift ? '素材已更新，请重新生成。' : '模型已生成 · 正面来源：'+(project.modelProvenance.sourceName || '当前款式')}</p>
     </div>}
     {current && !drift && project.modelProvenance.quality && <p className="muted">
       {!project.modelProvenance.quality.frontOutline && '镜圈外沿为估算。'}

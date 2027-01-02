@@ -27,9 +27,10 @@ function applyNominalDimensions(values, project) {
   return values;
 }
 
-export function photoModelDefaults(project, source) {
+export function photoModelDefaults(project, source, { reuseDraft = true } = {}) {
   const values = applyNominalDimensions({...initialParameters},project);
   if (!project.nominal?.width) values.outer = Math.max(values.outer, values.lensWidth * 2 + values.bridge + values.rim * 2);
+  if (!reuseDraft) return values;
   const draft = project.photoModelDraft;
   if (matchesPhotoModelSource(draft, source)) return {...values, ...draft.parameters};
   if (!draft && project.modelKind === 'photo' && project.parameters) return {...values, ...project.parameters};
@@ -269,6 +270,26 @@ export function createPhotoModel(project, source, parameters, contourMode, conto
     profileSources,
       dimensionSource: 'operator-confirmed-input', dimensionStatus: 'confirmed-input', createdAt: new Date().toISOString(),
     },
+  };
+}
+
+export function newMultiviewPhotoInputs(project) {
+  const views = project.modelProvenance?.views;
+  if (!views?.length) return [];
+  const inputUrls = new Map(views.map(view=>[view.assetId,view.originalUrl || view.sourceUrl]));
+  return multiviewPhotoSources(project).filter(asset=>inputUrls.get(asset.id)!==(asset.originalUrl || asset.url));
+}
+
+export function photoModelIsOutdated(project) {
+  return Boolean(project.modelKind==='photo' &&
+    (project.modelProvenance?.sourceChanged || newMultiviewPhotoInputs(project).length));
+}
+
+export function photoModelInputChanged(project) {
+  if (project.modelKind !== 'photo' || !project.modelProvenance) return {};
+  return {
+    modelProvenance: {...project.modelProvenance,dimensionStatus:'pending',sourceChanged:true},
+    measured:{},pointNotes:{},renders:{},renderSnapshots:{},
   };
 }
 
