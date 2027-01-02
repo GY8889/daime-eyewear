@@ -29,7 +29,8 @@ const threeViews = ['front','angle','side','back','top','detail'];
 const required = [['front','正面'],['angle','45° 斜视'],['side','侧面']];
 const tabs = ['全部','照片','图纸','3D'];
 const getKind = a => ['model','external-model'].includes(a.kind) ? '3D' : ['cad','grid'].includes(a.view) || ['pdf','archive'].includes(a.kind) ? '图纸' : '照片';
-const inputAccept = '.jpg,.jpeg,.png,.webp,.pdf,.glb,.gltf,.bin,.dwg,.cdr,.step,.stp,.fbx';
+const inputAccept = '.jpg,.jpeg,.png,.webp,.pdf,.glb,.gltf,.bin,.dwg,.dxf,.cdr,.step,.stp,.fbx,.xls,.docx';
+const isOfficeArchive = name => /\.(xls|docx)$/i.test(name);
 const fitText = { '素材': '素材编辑', '修图': '修图与对齐', '建模': '建模与补件', '校验': '尺寸与测点', '渲染': '渲染出图', '发布': '确认与发布' };
 const photoViewLabels = {unassigned:'待识别',...viewLabels};
 const productPhoto = asset => asset?.kind==='image' && !asset.referenceOnly && !['cad','grid'].includes(asset.view) && !asset.id?.startsWith('retouch-');
@@ -665,13 +666,15 @@ export default function App() {
   }
   const photoSurfaceStyle = {transform:'translate('+pan.x+'px,'+pan.y+'px) scale('+zoom/100+')'};
   const popupTitle = project.name + ' / ' + (asset ? photoViewLabels[asset.view] || asset.view : '主图');
+  const internalReference = project.referenceOnly === true;
+  const quoteLines = asset?.quoteLines || (asset?.kind==='archive' && /\.xls$/i.test(asset.name) ? project.quoteLines : null);
   const showStagePhoto = displayedImage && (asset?.kind!=='archive');
   const assets = project.assets.filter(a=>filter==='全部'||getKind(a)===filter);
 
   const canvas = <div className={'work-canvas '+(mode==='3d'&&!usePortrait?'canvas-three':'')+(traceMode||pinMode||measure?' canvas-picking':'')+(referenceLayers.length&&!splitReferences?' canvas-layered':'')} onClick={canvasClick} onPointerDown={e=>{
     if(mode==='photo'&&showCompare&&zoom>100&&!pinMode&&!traceMode){e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX-pan.x,y:e.clientY-pan.y};}
   }} onPointerMove={e=>{if(drag.current)setPan({x:e.clientX-drag.current.x,y:e.clientY-drag.current.y});}} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
-    <div className="canvas-corner-label"><span className="green-dot"/>{mode==='3d' && project.modelProvenance?.dimensionStatus==='pending'?'眼镜模型 · 比例待确认':usePortrait?'模特试戴预览':mode==='3d'?'3D 场景':align&&referenceLayers.length?(splitReferences?'分图对照':referenceLayers.length+' 层参考素材'):asset?.kind==='pdf'?'PDF 工程图':['cad','grid'].includes(asset?.view)?'工程参考':traceMode?'按顺序点选镜片开口':photoBackdropVisible?'照片换底':cleanVisible?'纯净图':showProcessed&&shownPhoto?'修图预览':'原图'}</div>
+    <div className="canvas-corner-label"><span className="green-dot"/>{internalReference?'内部资料':mode==='3d' && project.modelProvenance?.dimensionStatus==='pending'?'眼镜模型 · 比例待确认':usePortrait?'模特试戴预览':mode==='3d'?'3D 场景':align&&referenceLayers.length?(splitReferences?'分图对照':referenceLayers.length+' 层参考素材'):asset?.kind==='pdf'?'PDF 工程图':asset?.kind==='archive' || ['cad','grid'].includes(asset?.view)?'工程参考':traceMode?'按顺序点选镜片开口':photoBackdropVisible?'照片换底':cleanVisible?'纯净图':showProcessed&&shownPhoto?'修图预览':'原图'}</div>
     {mode==='3d' && hasLocalModel && !usePortrait && stage!==4 && <div className="canvas-background-control" onClick={event=>event.stopPropagation()}><BackgroundPicker {...backgroundPicker} compact/></div>}
     {mode==='photo' && stage===0 && subjectEligible && <div className="canvas-background-control" onClick={event=>event.stopPropagation()}><PhotoBackgroundPicker choice={photoBackdrop?.choice || 'original'} image={photoBackdrop?.image} disabled={busy || cleanupPending || photoBackdropPending} onChange={applyPhotoBackdrop} onUpload={file=>applyPhotoBackdrop('image',file)}/></div>}
     {photoBackdropVisible && (photoBackdropImage ? <img className="photo-backdrop-layer" src={photoBackdropImage} alt=""/>
@@ -679,7 +682,11 @@ export default function App() {
     {mode==='3d' && externalViewer && <div className="external-model-viewer">{externalOpen?<iframe key={project.id+externalRetry} title={project.name+' 三维模型'} src={externalViewer.embedUrl || externalViewer.url} allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerPolicy="no-referrer"/>:<div className="external-model-intro"><img src={cover?.url} alt={project.name}/><strong>{project.name}</strong><p>来自二维码的三维分享，点击打开可旋转查看。</p><a className="button button-primary" href={externalViewer.url} target="_blank" rel="noreferrer">打开原 3D 分享 ↗</a><small>模型编辑与本地渲染需要该款原始 GLB。</small></div>}<div className="external-model-actions"><button className="button light" onClick={()=>{setExternalOpen(true);setExternalRetry(value=>value+1);}}>{externalOpen?'重新加载':'尝试站内预览'}</button><a className="button light" href={externalViewer.url} target="_blank" rel="noreferrer">打开原 3D 页面 ↗</a></div></div>}
     {mode==='3d' && hasLocalModel && <div className={usePortrait?'portrait-model-source':'studio-model-source'}><Suspense fallback={<span className="canvas-empty">正在准备 3D…</span>}><ModelViewer key={project.id} ref={viewer} src={project.model} poster={subject?.url} background={sceneBackground} view={threeView} resetSignal={resetSignal} parameters={sceneParams} appearance={project.appearance} replacement={project.replacement} modelMap={project.modelMap} onReady={setReady} studioPreview={stage===0}/></Suspense></div>}
     {usePortrait ? <img className="studio-portrait" src={portrait} alt="选定模特的试戴渲染"/> : mode==='3d' ? null
-      : asset?.kind==='archive' ? <div className="canvas-empty"><Archive size={38}/><strong>工程原文件已归档</strong><span>{stepAvailable&&/\.st(?:e)?p$/i.test(asset.name)?'可生成 STEP 的 GLB 预览。':'补交 PNG、PDF 或 GLB 后可在工作台查看。'}</span><div className="small-action-row"><a className="button" href={asset.url} download={asset.name}><ArrowDownToLine size={15}/>下载原件</a>{stepAvailable&&/\.st(?:e)?p$/i.test(asset.name)&&<button className="button button-primary" disabled={busy} onClick={e=>{e.stopPropagation();convertStep();}}><Box size={15}/>{busy?'转换中…':'转换预览'}</button>}</div></div>
+      : asset?.kind==='archive' ? <div className="canvas-empty"><Archive size={38}/><strong>{isOfficeArchive(asset.name)?asset.name:'工程原文件已归档'}</strong>
+        {Array.isArray(quoteLines) && quoteLines.length>0
+          ? <table className="reference-quote"><thead><tr><th scope="col">制作项目</th><th scope="col">报价</th></tr></thead><tbody>{quoteLines.map(([item,rate],index)=><tr key={index}><td>{item}</td><td>{rate}</td></tr>)}</tbody></table>
+          : <span>{isOfficeArchive(asset.name)?'下载原件查看完整内容。':stepAvailable&&/\.st(?:e)?p$/i.test(asset.name)?'可生成 STEP 的 GLB 预览。':'补交 PNG、PDF 或 GLB 后可在工作台查看。'}</span>}
+        <div className="small-action-row"><a className="button" href={asset.url} download={asset.name}><ArrowDownToLine size={15}/>下载原件</a>{stepAvailable&&/\.st(?:e)?p$/i.test(asset.name)&&<button className="button button-primary" disabled={busy} onClick={e=>{e.stopPropagation();convertStep();}}><Box size={15}/>{busy?'转换中…':'转换预览'}</button>}</div></div>
       : showStagePhoto || asset?.kind==='pdf' ? <div className={'photo-surface '+(asset?.view==='cad'?' drawing-photo':'')} style={photoSurfaceStyle}>
         {cleanVisible && subjectFrame ? <svg className="canvas-base subject-display" viewBox={subjectFrame.join(' ')} role="img" aria-label={popupTitle+'纯净图'}>
           <defs><clipPath id={'subject-'+displayedImage.id}><rect x={subjectFrame[0]} y={subjectFrame[1]} width={subjectFrame[2]} height={subjectFrame[3]}/></clipPath></defs>
@@ -697,7 +704,7 @@ export default function App() {
       </div> : <div className="canvas-empty"><Glasses size={42}/><strong>添加同款商品素材</strong><button className="button" onClick={()=>input.current.click()}><Upload size={15}/>上传文件</button></div>}
     {mode==='3d' && !hasModel && <div className="canvas-empty"><Box size={42}/><strong>模型预览</strong><span>生成完成后可在此旋转查看。</span></div>}
     {measure && <div className="canvas-note">{measure.title} · 请选择第 {measurementPoints.length+1} 个测点</div>}
-    {!usePortrait && !externalViewer && <div className="canvas-tools" onClick={e=>e.stopPropagation()}>
+    {!usePortrait && !externalViewer && (mode==='3d' || asset?.kind!=='archive') && <div className="canvas-tools" onClick={e=>e.stopPropagation()}>
       {mode==='photo' && <><button disabled={zoom<=50} aria-label="缩小" onClick={()=>setZoom(n=>Math.max(50,n-25))}>−</button><button className="zoom-value" onClick={()=>{setZoom(100);setPan({x:0,y:0});}}>{zoom}%</button><button disabled={zoom>=225} aria-label="放大" onClick={()=>setZoom(n=>Math.min(225,n+25))}>+</button></>}
       <button title="复位视角" aria-label="复位视角" onClick={()=>{setZoom(100);setPan({x:0,y:0});setReset(n=>n+1);}}><RotateCcw size={15}/></button>
       <button title="放大查看" aria-label="放大查看" onClick={()=>setExpanded(n=>!n)}>{expanded?<X size={17}/>:<Expand size={16}/>}</button>
@@ -749,24 +756,24 @@ export default function App() {
       </section>
     </main> : <main className="workspace" inert={leavingHome}>
       <div className="work-heading">
-        <div><div className="breadcrumbs"><span>产品工作台</span><ChevronRight size={13}/><span>{project.sku}</span></div>
-          <div className="title-row"><h1>{project.name}</h1><span className={'status-pill '+(project.release?'done':'')}>{project.release?<Check size={13}/>:<span/>}{project.release?'已有发布版本':'编辑中'}</span></div>
-          <p>{project.color || '待录入颜色'}<span>·</span>{project.category || '待归类'}<span>·</span>款号 {project.sku}</p></div>
+        <div><div className="breadcrumbs"><span>产品工作台</span><ChevronRight size={13}/><span>{internalReference?'内部资料':project.sku}</span></div>
+          <div className="title-row"><h1>{project.name}</h1>{!internalReference && <span className={'status-pill '+(project.release?'done':'')}>{project.release?<Check size={13}/>:<span/>}{project.release?'已有发布版本':'编辑中'}</span>}</div>
+          {!internalReference && <p>{project.color || '待录入颜色'}<span>·</span>{project.category || '待归类'}<span>·</span>款号 {project.sku}</p>}</div>
         <div className="heading-actions">
           <button className="button" aria-haspopup="dialog" disabled={busy || changingTab} onClick={()=>setProjectMenu(true)}><LayoutGrid size={16}/>切换款式</button>
           <button className="button button-primary" disabled={busy || changingTab} onClick={()=>setShowNew(true)}><Plus size={17}/>新建款式</button>
         </div>
       </div>
-      <nav className="step-nav" aria-label="工作台步骤">
+      {!internalReference && <nav className="step-nav" aria-label="工作台步骤">
         {stages.map(({name,icon:Icon,sub},i)=><button type="button" key={name} className={stage===i?'active':''} aria-current={stage===i?'step':undefined} onClick={()=>openStep(i)}>
           <span className="step-icon"><Icon size={18} strokeWidth={1.8}/></span><span className="step-caption"><strong>{name}</strong><small>{sub}</small></span>{i!==stages.length-1&&<ChevronRight className="step-chevron" size={15}/>}
         </button>)}
-      </nav>
+      </nav>}
       <div className={'studio-columns'+(!materialsOpen?' materials-hidden':'')}>
         <section className="studio-card materials" id="workbench-materials" hidden={!materialsOpen}>
-          <header className="panel-header"><span className="panel-icon"><Images size={18}/></span><div><h2>素材库</h2><p>{project.assets.length} 项素材</p></div><button className="icon-button materials-more" title="素材操作" aria-label="素材操作" onClick={()=>setAssetMenu(n=>!n)}><Menu size={18}/></button><button className="icon-button" aria-label="收起素材库" title="收起素材库" onClick={()=>setMaterialsOpen(false)}><X size={16}/></button></header>
+          <header className="panel-header"><span className="panel-icon"><Images size={18}/></span><div><h2>{internalReference?'资料文件':'素材库'}</h2><p>{project.assets.length} 项素材</p></div>{!internalReference && <button className="icon-button materials-more" title="素材操作" aria-label="素材操作" onClick={()=>setAssetMenu(n=>!n)}><Menu size={18}/></button>}<button className="icon-button" aria-label="收起素材库" title="收起素材库" onClick={()=>setMaterialsOpen(false)}><X size={16}/></button></header>
           {assetMenu && <div className="asset-menu"><button onClick={()=>{setAssetMenu(false);setShowNew(true);}}><Plus size={15}/>新建款式</button><button onClick={()=>{setAssetMenu(false);input.current.click();}}><Upload size={15}/>上传文件</button></div>}
-          <div className="asset-tabs">{tabs.map(t=><button key={t} className={t===filter?'active':''} onClick={()=>setFilter(t)}>{t}</button>)}</div>
+          {!internalReference && <div className="asset-tabs">{tabs.map(t=><button key={t} className={t===filter?'active':''} onClick={()=>setFilter(t)}>{t}</button>)}</div>}
           <div className="asset-list">
             {sceneParams && (filter==='全部' || filter==='3D') && <button type="button" className={'asset-row '+(mode==='3d'?'active':'')} onClick={openModelView}>
               <div className="asset-thumb"><Box size={22}/></div>
@@ -775,22 +782,22 @@ export default function App() {
             </button>}
             {assets.map(a=><button className={'asset-row '+(a.id===selected?'active':'')} key={a.id} onClick={()=>selectAsset(a)}>
               <div className="asset-thumb">{a.kind==='image'?<img src={a.url} alt=""/>:['model','external-model'].includes(a.kind)?<Box size={22}/>:<Archive size={20}/>}</div>
-              <span className="asset-caption"><strong>{['model','external-model'].includes(a.kind)?'产品 3D 模型':(a.view==='unassigned'?a.name:photoViewLabels[a.view] || a.name)}</strong><small>{a.view==='unassigned'?'待识别视角 · ':''}{a.part?parts[a.part]+' · ':''}{a.name.split('.').pop().toUpperCase()}{a.kind==='archive'?(stepAvailable&&/\.st(?:e)?p$/i.test(a.name)?' · 可转换':' · 待补交预览'):a.kind==='pdf'?' · 可预览':''}</small></span>
+              <span className="asset-caption" title={a.name}><strong>{['model','external-model'].includes(a.kind)?'产品 3D 模型':(internalReference || a.view==='unassigned' || (['source','cad'].includes(a.view) && a.sourceAttachment)?a.name:photoViewLabels[a.view] || a.name)}</strong><small>{a.view==='unassigned'?'待识别视角 · ':''}{a.part?parts[a.part]+' · ':''}{a.name.split('.').pop().toUpperCase()}{a.originKind==='design-render'?' · 设计渲染':''}{a.kind==='archive'?(stepAvailable&&/\.st(?:e)?p$/i.test(a.name)?' · 可转换':' · 原件可下载'):a.kind==='pdf'?' · 可预览':''}</small></span>
               {a.main?<span className="main-asset">主图</span>:a.id===selected?<Check size={15} className="asset-check"/>:null}
             </button>)}
             {!assets.length && !(sceneParams && (filter==='全部' || filter==='3D')) && <p className="muted inbox-empty">这里暂无素材。</p>}
           </div>
-          <div className={'upload-zone '+(fileDrag?'dragging':'')} role="button" tabIndex={0} onClick={()=>input.current.click()} onKeyDown={e=>{if(e.key==='Enter')input.current.click();}} onDragOver={e=>{e.preventDefault();setFileDrag(true);}} onDragLeave={()=>setFileDrag(false)} onDrop={e=>{e.preventDefault();setFileDrag(false);importFiles(e.dataTransfer.files);}}>
+          {!internalReference && <div className={'upload-zone '+(fileDrag?'dragging':'')} role="button" tabIndex={0} onClick={()=>input.current.click()} onKeyDown={e=>{if(e.key==='Enter')input.current.click();}} onDragOver={e=>{e.preventDefault();setFileDrag(true);}} onDragLeave={()=>setFileDrag(false)} onDrop={e=>{e.preventDefault();setFileDrag(false);importFiles(e.dataTransfer.files);}}>
             <CloudUpload size={24}/><strong>{busy?'正在导入文件…':'上传或拖放素材'}</strong><small>JPG、PNG、PDF、GLB 等</small>
-          </div>
+          </div>}
           <input hidden type="file" multiple ref={input} accept={inputAccept} onChange={e=>{importFiles(e.target.files);e.target.value='';}}/>
           <input hidden type="file" ref={replace} accept={inputAccept} onChange={e=>{importFiles(e.target.files,selected);e.target.value='';}}/>
         </section>
 
         <section className="studio-card central">
-          <header className="panel-header canvas-header"><span className="panel-icon"><Focus size={18}/></span><div><h2>主画布</h2><p>{mode==='3d'?'模型与视角':'商品素材'}</p></div>
+          <header className="panel-header canvas-header"><span className="panel-icon"><Focus size={18}/></span><div><h2>{internalReference?'资料预览':'主画布'}</h2><p>{internalReference?'文件与报价':mode==='3d'?'模型与视角':'商品素材'}</p></div>
             <button className="button light materials-toggle" aria-controls="workbench-materials" aria-expanded={materialsOpen} onClick={()=>setMaterialsOpen(value=>!value)}><Images size={14}/>{materialsOpen?'收起素材':'展开素材'}</button>
-            {!usePortrait && <div className="view-toggle">
+            {!usePortrait && !internalReference && <div className="view-toggle">
               <button type="button" className={mode==='photo'?'active':''} aria-pressed={mode==='photo'} onClick={setPhotoMode}><Image size={15}/>照片</button>
               <button type="button" className={mode==='3d'?'active':''} aria-pressed={mode==='3d'} disabled={busy || cleanupPending || (!hasModel && !canBuildPhotos)}
                 title={hasModel?'查看 3D 模型':canBuildPhotos?'用已上传照片生成 3D 模型':'上传照片后可生成 3D 模型'}
@@ -818,9 +825,15 @@ export default function App() {
           </div>}
         </section>
 
-        <aside className="studio-card inspector">
+        {internalReference ? <aside className="studio-card inspector">
+          <header className="panel-header"><span className="panel-icon"><Archive size={19}/></span><div><h2>资料说明</h2><p>限登录后查看</p></div></header>
+          <div className="inspector-body"><p className="panel-note">{quoteLines ? '供估算修图与出图制作费用。完整报价以原表为准。' : '设计作品集可按页查看。各款的模型与图纸可在「切换款式」中打开。'}</p>
+            {asset?.kind==='pdf' && <><label>页码<input type="number" min="1" max={pdf?.pages || 1} value={asset.page || 1} onChange={e=>patchAsset({page:+e.target.value})}/></label><a className="button light" href={asset.url} download={asset.name}><ArrowDownToLine size={15}/>下载原件</a></>}
+          </div>
+        </aside> : <aside className="studio-card inspector">
           <header className="panel-header"><span className="panel-icon">{React.createElement(stages[stage].icon,{size:19})}</span><div><h2>{stage===0 && mode==='3d'?'模型素材':fitText[stages[stage].name]}</h2><p>{stages[stage].sub}</p></div></header>
           <div className="inspector-body">
+            {stage===0 && project.sourceSummary && <p className="panel-note">{project.sourceSummary}</p>}
             {stage===0 && mode==='3d' && (externalViewer
               ? <p className="panel-note">{externalViewer.provider} 分享模型。<a href={externalViewer.url} target="_blank" rel="noreferrer">打开原始 3D</a></p>
               : <ModelMaterialPanel key={project.id} project={project} update={update} toast={setToast} viewer={viewer} ready={ready} onModel={showMultiview} onUpload={()=>input.current?.click()} autoBuild={autoBuild} onAutoBuild={()=>setAutoBuild(false)}/>)}
@@ -838,7 +851,7 @@ export default function App() {
                   {asset.kind==='archive' && <label>来源单位<select value={asset.sourceUnit||''} onChange={e=>patchAsset({sourceUnit:e.target.value})}><option value="">待确认</option><option value="mm">毫米</option><option value="cm">厘米</option><option value="m">米</option></select></label>}
                 </div>
                 <div className="small-action-row"><button className="button light" onClick={()=>replace.current.click()}><RotateCcw size={14}/>替换</button>{asset.kind==='image'&&<button className="button light" onClick={setMain}><Check size={14}/>设主图</button>}<button className="icon-button border" title="前移素材" aria-label="前移素材" onClick={()=>shiftAsset(-1)}><ArrowUp size={14}/></button><button className="icon-button border" title="后移素材" aria-label="后移素材" onClick={()=>shiftAsset(1)}><ArrowDown size={14}/></button></div>
-                <details className="workspace-details"><summary>移动或查看原件</summary><div className="scope-move"><select ref={cropInput} aria-label="目标款式"><option value="">选择其他款式</option>{projects.filter(p=>p.id!==project.id).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="button light" onClick={moveAsset}>移动</button></div><a href={asset.prior || asset.url} target="_blank" rel="noreferrer">打开原始文件</a></details>
+                <details className="workspace-details"><summary>移动或查看原件</summary><div className="scope-move"><select ref={cropInput} aria-label="目标款式"><option value="">选择其他款式</option>{projects.filter(p=>p.id!==project.id && !p.referenceOnly).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="button light" onClick={moveAsset}>移动</button></div><a href={asset.prior || asset.url} target="_blank" rel="noreferrer">打开原始文件</a></details>
               </> : <p className="muted">上传文件后可设置归属款式、颜色和视角。</p>}
               {project.captureProtocol && <details className="workspace-details">
                 <summary>单反与 1 mm 网格拍摄</summary>
@@ -871,12 +884,12 @@ export default function App() {
             {stage>0 && <button className="button light" title="上一步" onClick={()=>openStep(stage-1)}><ArrowLeft size={16}/></button>}
             {stage<stages.length-1 ? <button className="button button-primary next-button" onClick={()=>openStep(stage+1)}>下一步 · {stages[stage+1].name}<ArrowRight size={17}/></button> : <button className="button button-primary next-button" onClick={()=>project.storeSync?.skuId?openStoreSku(project.storeSync.skuId):tab('store')}>查看门店 SKU<ArrowRight size={17}/></button>}
           </footer>
-        </aside>
+        </aside>}
       </div>
-      <footer className="workspace-bottom">
+      {!internalReference && <footer className="workspace-bottom">
         <div><span className="green-dot"/>{saveStatus || (saved?'草稿已保存 · '+timeText(saved):'当前为草稿')} <span className="status-divider"/>{okCount} 项尺寸通过</div>
         <button className="button light" onClick={()=>saveDraft()}><Check size={15}/>保存草稿</button>
-      </footer>
+      </footer>}
     </main>}
     {toast && <div className="toast" role="status">{toast}<button className="icon-button" aria-label="关闭提示" onClick={()=>setToast('')}><X size={16}/></button></div>}
     {help && <Help close={()=>setHelp(false)}/>}

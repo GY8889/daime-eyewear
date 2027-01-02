@@ -6,16 +6,16 @@ const normalize = value => value.normalize('NFKC').toLowerCase();
 function ProjectOption({ project, active, storeId, example, onChoose }) {
   const preview = project.assets.find(asset => asset.kind === 'image' && asset.main)
     || project.assets.find(asset => asset.kind === 'image' && !asset.referenceOnly);
-  const state = example ? null : project.release ? '已有发布版本'
+  const state = example ? null : project.referenceOnly ? '内部资料' : project.release ? '已有发布版本'
     : project.storeSync?.storeId === storeId ? '已保存到门店'
     : project.externalViewer && !project.model && !project.parameters ? '外部参考' : '工作台草稿';
 
   return <button type="button" className="project-option" aria-current={active || undefined} onClick={() => onChoose(project)}>
     <span className="project-option-thumb">
-      {example ? <FileText size={23} aria-hidden="true"/> : <Glasses size={24} aria-hidden="true"/>}
+      {example || project.referenceOnly ? <FileText size={23} aria-hidden="true"/> : <Glasses size={24} aria-hidden="true"/>}
       {preview && <img src={preview.url} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }}/>}
     </span>
-    <span className="project-option-name"><strong>{project.name}</strong><small>{project.sku} · {project.assets.length} 项素材</small></span>
+    <span className="project-option-name"><strong>{project.name}</strong><small>{project.referenceOnly ? project.assets.length + ' 项文件' : project.sku + ' · ' + project.assets.length + ' 项素材'}</small></span>
     <span className="project-option-state">{state}{active && <Check size={15} aria-label="当前款式"/>}</span>
   </button>;
 }

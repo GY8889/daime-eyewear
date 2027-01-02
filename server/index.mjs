@@ -1,5 +1,6 @@
 import express from 'express'
 import multer from 'multer'
+import AdmZip from 'adm-zip'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs'
 import path from 'node:path'
 import { get, all, run, fail, now, id, parse, json, root, data, assets, demo, paymentMode, expireOrders } from './db.mjs'
@@ -37,6 +38,7 @@ const mimeTypes = {
   '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream',
   '.pdf': 'application/pdf', '.dwg': 'application/octet-stream', '.cdr': 'application/octet-stream',
   '.step': 'application/octet-stream', '.stp': 'application/octet-stream', '.fbx': 'application/octet-stream',
+  '.dxf': 'application/octet-stream', '.xls': 'application/octet-stream', '.docx': 'application/octet-stream',
 }
 
 function recognize(file, type, extension) {
@@ -54,6 +56,14 @@ function recognize(file, type, extension) {
   if (extension === '.cdr') return (ascii.startsWith('RIFF') && ascii.slice(8, 11) === 'CDR') || ascii.startsWith('PK')
   if (extension === '.step' || extension === '.stp') return bytes.subarray(0, 128).toString('utf8').replace(/^\uFEFF/, '').trimStart().startsWith('ISO-10303-21')
   if (extension === '.fbx') return ascii.startsWith('Kaydara FBX') || bytes.subarray(0, 128).toString('utf8').includes('FBX')
+  if (extension === '.dxf') return /^\s*0\s+SECTION\b/i.test(bytes.subarray(0, 512).toString('utf8')) || ascii.startsWith('AutoCAD Binary')
+  if (extension === '.xls') return bytes.subarray(0, 8).equals(Buffer.from([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]))
+  if (extension === '.docx') {
+    try {
+      const archive = new AdmZip(bytes)
+      return !!(archive.getEntry('[Content_Types].xml') && archive.getEntry('word/document.xml'))
+    } catch { return false }
+  }
   return Boolean(bytes.length)
 }
 
@@ -82,6 +92,10 @@ app.put('/api/manage/workspace', (req, res) => {
   const actor = requireOperator(req, req.body?.storeId)
   const draft = req.body?.draft
   if (!draft || typeof draft !== 'object' || Array.isArray(draft)) fail(400, '工作台草稿格式无效')
+  if (Object.hasOwn(req.body, 'expectedSavedAt')) {
+    const row = get('SELECT updated FROM workspace WHERE actor=? AND store=?', actor.id, actor.storeId)
+    if ((row?.updated ?? null) !== req.body.expectedSavedAt) fail(409, '工作台资料已更新，请重新读取后再保存')
+  }
   const savedAt = now()
   run('INSERT INTO workspace VALUES(?,?,?,?) ON CONFLICT(actor,store) DO UPDATE SET draft=excluded.draft,updated=excluded.updated',
     actor.id, actor.storeId, json(draft), savedAt)

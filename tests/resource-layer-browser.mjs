@@ -62,7 +62,12 @@ try{
  await page.locator('.materials input[type=file][multiple]').setInputFiles({name:'missing.gltf',mimeType:'model/gltf+json',buffer:Buffer.from(JSON.stringify(gltf))});await page.getByRole('status').filter({hasText:'glTF 缺少依赖资源 triangle.bin'}).waitFor();
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRdcAAAAASUVORK5CYII=','base64');
  await upload([{name:'complete.gltf',mimeType:'model/gltf+json',buffer:Buffer.from(JSON.stringify(gltf))},{name:'triangle.bin',mimeType:'application/octet-stream',buffer:binary},{name:'texture.png',mimeType:'image/png',buffer:png}]);
- const bundled=(await project()).assets.find(asset=>asset.name==='complete.gltf');assert(bundled?.bundled);const descriptor=await (await context.request.get(base+bundled.url)).json();assert(descriptor.buffers[0].uri.startsWith('data:'));assert(descriptor.images[0].uri.startsWith('data:'));assert(!(await project()).assets.some(asset=>asset.name==='triangle.bin'));await step('建模').click();await page.locator('.model-fallback').waitFor({state:'hidden'});await page.getByText('场景范围',{exact:false}).waitFor();reports.push('glTF missing binary is rejected. The complete glTF+BIN+PNG group bundles data URIs, skips the auxiliary binary as a separate asset and opens its actual mesh.');
+ const bundled=(await project()).assets.find(asset=>asset.name==='complete.gltf');assert(bundled?.bundled);const descriptor=await (await context.request.get(base+bundled.url)).json();assert(descriptor.buffers[0].uri.startsWith('data:'));assert(descriptor.images[0].uri.startsWith('data:'));assert(!(await project()).assets.some(asset=>asset.name==='triangle.bin'));
+ await step('建模').click();
+ await page.getByText('高级 · 尺寸与轮廓复核',{exact:true}).click();
+ await page.locator('.model-fallback').waitFor({state:'hidden'});
+ await page.getByText('场景范围',{exact:false}).waitFor();
+ reports.push('glTF missing binary is rejected. The complete glTF+BIN+PNG group bundles data URIs, skips the auxiliary binary as a separate asset and opens its actual mesh.');
  console.log('PASS glTF missing and complete dependencies');
  await step('素材').click();const zip=new AdmZip('D:/QQ/眼镜图纸资料.zip');const entries=zip.getEntries().filter(entry=>!entry.isDirectory&&!entry.entryName.includes('__MACOSX')&&!entry.entryName.split('/').at(-1).startsWith('._'));
  const archiveFiles=['dwg','cdr','stp','fbx'].map(ext=>{const entry=entries.filter(entry=>entry.entryName.toLowerCase().endsWith('.'+ext)).sort((a,b)=>a.header.size-b.header.size)[0];assert(entry,'Missing sample '+ext);return{name:'archive-'+ext+'.'+ext,mimeType:'application/octet-stream',buffer:entry.getData()};});

@@ -178,6 +178,9 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {o
 .canvas-note {position:absolute;z-index:4;top:46px;left:12px;border-radius:5px;background:#244033e8;color:white;padding:4px 7px;font-size:11px}
 .canvas-empty {z-index:2;width:100%;display:grid;justify-items:center;gap:11px;font-size:13px;color:#597255;text-align:center;padding:14px}
 .canvas-empty span {font-size:12px}
+.reference-quote {width:min(100%,340px);border-collapse:collapse;text-align:left;color:var(--dark);background:#fff;border:1px solid var(--line)}
+.reference-quote th,.reference-quote td {padding:9px 12px;border-bottom:1px solid var(--line)}
+.reference-quote th {background:#f5f8f3}
 .model-viewer {position:relative;width:100%;height:100%;min-height:210px;overflow:hidden}
 .checker-background {background:conic-gradient(#e1e4e1 25%,#f7f8f6 0 50%,#e1e4e1 0 75%,#f7f8f6 0) 0 0/18px 18px}
 .work-canvas .model-viewer {position:absolute;inset:0}

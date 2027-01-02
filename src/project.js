@@ -109,6 +109,6 @@ export function inspection(project) {
 
 export function identifyFile(file) {
   const ext = file.name.split('.').pop().toLowerCase();
-  const kind = ['png','jpg','jpeg','webp'].includes(ext) ? 'image' : ['glb','gltf'].includes(ext) ? 'model' : ext === 'pdf' ? 'pdf' : ['dwg','cdr','step','stp','fbx'].includes(ext) ? 'archive' : 'unsupported';
+  const kind = ['png','jpg','jpeg','webp'].includes(ext) ? 'image' : ['glb','gltf'].includes(ext) ? 'model' : ext === 'pdf' ? 'pdf' : ['dwg','dxf','cdr','step','stp','fbx','xls','docx'].includes(ext) ? 'archive' : 'unsupported';
   return { ext, kind };
 }
